@@ -134,8 +134,6 @@ def build_executor_node(cfg: AgentConfig):
         
         return {
             "step": state.get("step") + 1,
-            "last_execution_result": safe_result,
-            "history": list(state.get("history") or []) + [history_entry]
         }
 
     return executor_node

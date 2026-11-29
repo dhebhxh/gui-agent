@@ -22,3 +22,5 @@ class AgentConfig:
     min_pixels: int = 256 * 28 * 28
     max_pixels: int = 1280 * 28 * 28
     resampling_algorithm: str = "None"
+    save_annotated: bool = True
+    screen_element_filter: str = "interactive"

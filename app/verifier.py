@@ -5,6 +5,7 @@ from action_verifier import ActionVerifier
 
 logger = logging.getLogger(__name__)
 
+
 def build_verifier_node(cfg: AgentConfig):
 
     action_verifier = ActionVerifier()
@@ -16,16 +17,30 @@ def build_verifier_node(cfg: AgentConfig):
             state.get("step", 0)
         )
 
-        result = action_verifier.verify(state)
+        old_screenshot = state.get("old_resized_screenshot")
+        new_screenshot = state.get("resized_screenshot")
+        elements = state.get("elements")
+        last_action = state.get("last_action")
+
+        result = action_verifier.verify(
+            old_screenshot=old_screenshot,
+            new_screenshot=new_screenshot,
+            elements=elements,
+            last_action=last_action,
+        )
+
+        local_diff = result["local"]
+        global_diff = result["global"]
 
         logger.info(
-            "verification result | status=%s reason=%s",
-            result["status"],
-            result["reason"]
+            "verification result | local=%s global=%s",
+            local_diff,
+            global_diff,
         )
 
         return {
-            "last_verification_result": result
+            "local_diff": local_diff,
+            "global_diff": global_diff,
         }
 
     return verifier_node

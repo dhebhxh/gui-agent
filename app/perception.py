@@ -84,6 +84,8 @@ def build_perception_node(cfg: AgentConfig):
     min_pixels = cfg.min_pixels
     max_pixels = cfg.max_pixels
     resampling_algorithm = cfg.resampling_algorithm
+    save_annotated = cfg.save_annotated
+    screen_element_filter = cfg.screen_element_filter
 
     def perception_node(state: AgentState) -> dict:
         logger.info(
@@ -156,7 +158,21 @@ def build_perception_node(cfg: AgentConfig):
         arr = np.frombuffer(resized_png, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
-        output = detector.process_image(img)
+        output = detector.process_image(
+            img, 
+            annotate=save_annotated,
+            element_filter=screen_element_filter
+        )
+
+        annotated_path = None
+        if save_annotated and output.get("annotated") is not None:
+            annotated_path = os.path.join(
+                "screenshot",
+                f"annotated_{ts}_{ms:03d}.png"
+            )
+
+            cv2.imwrite(annotated_path, output["annotated"])
+            logger.debug("annotated screenshot saved | path=%s", annotated_path)
 
         logger.debug(
             "perception done | total_time=%.2fs",

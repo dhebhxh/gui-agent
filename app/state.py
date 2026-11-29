@@ -6,22 +6,19 @@ class AgentState(TypedDict):
 
     old_resized_screenshot: bytes
     old_elements: List
-
     orig_screenshot: bytes
     resized_screenshot: bytes
     resize_info: dict
     elements: List
 
     messages: Annotated[list, add_messages]
-    history: List[dict]
+    history: list[dict]
 
-    expected_result: str
+    local_diff: dict
+    global_diff: dict
 
-    last_action: dict
-    # last action execution result
-    last_execution_result: dict
-    # last action visual verification result
-    last_verification_result: dict
+    action: dict
+    expected_screen_state: str
 
     step: int
     finished: bool

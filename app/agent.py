@@ -38,10 +38,10 @@ class GUIAgent:
             "messages": [],
             "history": [],
 
-            "last_action": None,
-            "last_result": None,
+            "action": None,
+            "expected_screen_state": None,
 
-            "step": 0,
+            "step": 1,
             "finished": False,
         }
 

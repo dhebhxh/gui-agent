@@ -160,6 +160,16 @@ class FinishAction(BaseAction):
 # ---------------------------------------------------------
 # 4. Discriminated union + top-level output schema
 # ---------------------------------------------------------
+class LastActionVerdict(str, Enum):
+    SUCCESS = "success"
+    """当前屏幕截图与动作执行前屏幕截图有差异，且已达到预期屏幕状态。"""
+
+    UNEXPECTED_CHANGE = "unexpected_change"
+    """当前屏幕截图与动作执行前屏幕截图有差异，但未达到预期屏幕状态（可能出错，或出现弹窗、错误跳转等意外情况）。"""
+
+    NO_CHANGE = "no_change"
+    """当前屏幕截图与动作执行前屏幕截图几乎无差异，上一步动作可能无效（动作类型无效或者坐标无效）。"""
+
 Action = Annotated[
     Union[
         LeftSingleClickAction,
@@ -174,28 +184,32 @@ Action = Annotated[
 ]
 
 class AgentOutputSchema(BaseModel):
-    thought: str = Field(
+    screen_state: str = Field(
         description=(
-            "Analyze the current situation and explain your decision:\n"
-            "1. What the previous action attempted to do.\n"
-            "2. What the verification result indicates.\n"
-            "3. What the current screen shows.\n"
-            "4. Whether the previous action achieved its expected result.\n"
-            "5. Whether the user's final goal has been achieved.\n"
-            "6. Why the next action is appropriate, if another action is needed.\n"
-        ),
+            "概括当前截图中主要内容，包括宏观的窗口和布局，还有微观的元素和文本"
+        )
     )
 
-    expected_result: str = Field(
+    last_action_verdict: LastActionVerdict = Field(
         description=(
-            "Describe the concrete and observable screen change expected "
-            "after executing the selected action. This result will be used "
-            "by the Verifier and Planner in the next iteration to evaluate "
-            "whether the action achieved its intended effect. "
-            "For the finish action, return an empty string."
-        ),
+            "对上一步动作执行结果的判断，三选一："
+            "success（有变化且达到预期屏幕状态）、"
+            "unexpected_change（有变化但未达到预期屏幕状态）、"
+            "no_change（与动作执行前几乎无差异）。"
+            "若当前是第一步、不存在上一步动作，填 success。"
+        )
     )
 
     action: Action = Field(
-        description="The action the agent decides to perform next."
+        description="下一步要执行的动作，只能从给定的动作列表中选择；若最终目标已实现，选择结束动作。"
+    )
+
+    expected_screen_state: str = Field(
+        description=(
+            "下一步动作执行结束后，屏幕应达到的静态状态描述。"
+            "禁止使用'消失''出现''跳转'等描述状态转移过程的词，"
+            "应直接陈述动作完成后那一帧截图中应存在或不存在的元素与状态，例如"
+            "'屏幕中央存在标题含\"另存为\"的对话框'、'屏幕上不存在浏览器窗口'。"
+            "如果最终目标已经实现，直接输出任务结束。"
+        ),
     )
