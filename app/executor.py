@@ -39,7 +39,7 @@ def build_executor_node(cfg: AgentConfig):
     def executor_node(state: AgentState) -> dict:
         logger.info("node executer | step=%d", state.get("step"))
         
-        original_action = dict(state.get("last_action") or {})
+        original_action = dict(state.get("action") or {})
         action_type = original_action["type"]
 
         # task finish
@@ -47,10 +47,6 @@ def build_executor_node(cfg: AgentConfig):
             logger.info("executor | task finished")
             return {
                 "finished": True,
-                "last_execution_result": {
-                    "type": "ok",
-                    "data": "finished"
-                }
             }
 
         try:
@@ -69,10 +65,7 @@ def build_executor_node(cfg: AgentConfig):
         except Exception as e:
             logger.exception("coordinate conversion failed")
             return {
-                "last_execution_result": {
-                    "type": "error",
-                    "data": str(e)
-                }
+                "finished": True,
             }
         
         # other action
@@ -98,10 +91,7 @@ def build_executor_node(cfg: AgentConfig):
                 e,
             )
             return {
-                "last_execution_result": {
-                    "type": "error",
-                    "data": str(e)
-                }
+                "finished": True,
             }
         except Exception as e:
             logger.exception(
@@ -109,10 +99,7 @@ def build_executor_node(cfg: AgentConfig):
                 action_type, time.time() - req_start,
             )
             return {
-                "last_execution_result": {
-                    "type": "error",
-                    "data": str(e)
-                },
+                "finished": True,
             }
 
         time.sleep(2) # wait for the screen to update after the action is performed

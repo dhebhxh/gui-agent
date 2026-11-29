@@ -56,7 +56,7 @@ class GUIAgent:
             goal,
         )
 
-        last_printed_step = 0
+        last_printed_step = 1
         loop_start = time.time()
 
         try:

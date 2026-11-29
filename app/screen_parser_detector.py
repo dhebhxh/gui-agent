@@ -106,6 +106,12 @@ class ScreenParserDetector:
                     elements.append(element)
 
             if annotate:
-                annotated = result.plot()
+                annotated = result.plot(
+                    line_width=1,       # 边界框线条粗细
+                    font_size=8,        # 标签文字大小
+                    labels=True,        # 显示类别标签
+                    conf=True,          # 显示置信度
+                    boxes=True,         # 显示边界框
+                )
 
         return {"elements": elements, "annotated": annotated}

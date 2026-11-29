@@ -171,13 +171,13 @@ def build_planner_node(cfg: AgentConfig):
         global_diff = state.get("global_diff")
         local_diff = state.get("local_diff")
 
-        available_actions_prompt = "1. left_single_click：左键单击，必须指定（x, y）坐标，按需传入修饰键。" \
-            "2. right_single_click：右键单击，必须指定（x, y）坐标，按需传入修饰键，用于呼出上下文菜单。" \
-            "3. left_double_click：左键双击，必须指定（x, y）坐标，按需传入修饰键，用于打开文件或桌面上的应用软件。" \
-            "4. left_click_drag：左键拖拽，必须指定起始坐标（start_x, start_y）和结束坐标（end_x, end_y），按需传入修饰键。" \
-            "5. type_text：在指定的（x，y）处输入文本，动作执行的时候会先用鼠标单击聚焦指定的坐标，然后输入指定的文本内容（text）。" \
-            "6. scroll：在指定的（x，y）处滚动，需要指定滚动方向（direction，如 up/down）和滚动量（amount）。" \
-            "7. finish：结束动作，无额外参数，用于表示最终目标已完成。"
+        available_actions_prompt = "\t- left_single_click：左键单击，必须指定（x, y）坐标，按需传入修饰键。\n" \
+            "\t- right_single_click：右键单击，必须指定（x, y）坐标，按需传入修饰键，用于呼出上下文菜单。\n" \
+            "\t- left_double_click：左键双击，必须指定（x, y）坐标，按需传入修饰键，用于打开文件或桌面上的应用软件。\n" \
+            "\t- left_click_drag：左键拖拽，必须指定起始坐标（start_x, start_y）和结束坐标（end_x, end_y），按需传入修饰键。\n" \
+            "\t- type_text：在指定的（x，y）处输入文本，动作执行的时候会先用鼠标单击聚焦指定的坐标，然后输入指定的文本内容（text）。\n" \
+            "\t- scroll：在指定的（x，y）处滚动，需要指定滚动方向（direction，如 up/down）和滚动量（amount）。\n" \
+            "\t- finish：结束动作，无额外参数，用于表示最终目标已完成。"
 
         # 2. Build planner prompt
         if step == 1:
