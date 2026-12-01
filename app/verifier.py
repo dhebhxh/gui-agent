@@ -20,7 +20,9 @@ def build_verifier_node(cfg: AgentConfig):
         old_screenshot = state.get("old_resized_screenshot")
         new_screenshot = state.get("resized_screenshot")
         elements = state.get("elements")
-        last_action = state.get("last_action")
+        # 上一轮 planner 生成、executor 已执行的动作；
+        # 动作类型可能不含坐标（如 hot_key），由 ActionVerifier 分别处理
+        last_action = state.get("action")
 
         result = action_verifier.verify(
             old_screenshot=old_screenshot,

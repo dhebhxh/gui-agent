@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, model_validator, field_validator, ConfigDict
+from pydantic import BaseModel, Field, field_validator, ConfigDict
 from typing import Annotated, Optional, List, Literal, Union
 from enum import Enum
 
@@ -25,9 +25,10 @@ class ActionType(str, Enum):
     # MIDDLE_MOUSE_DOWN = "middle_mouse_down"
     # MIDDLE_MOUSE_UP = "middle_mouse_up"
 
-    # KEY_PRESS = "key_press"
     # KEY_DOWN = "key_down"
     # KEY_UP = "key_up"
+
+    HOT_KEY = "hot_key"
 
     TYPE_TEXT = "type_text"
     SCROLL = "scroll"
@@ -125,24 +126,27 @@ class TypeTextAction(BaseAction):
             raise ValueError("text must not be empty.")
         return v
 
-# # 未加入最终可选择动作列表
-# class KeyAction(BaseAction):
-#     type: Literal[
-#         ActionType.KEY_PRESS,
-#         ActionType.KEY_DOWN,
-#         ActionType.KEY_UP,
-#     ]
-#     key: Union[str, List[str]] = Field(
-#         description="A single key or a list of keys for a combination, e.g. 'enter' or ['ctrl', 'c']."
-#     )
+class HotKeyAction(BaseAction):
+    type: Literal[ActionType.HOT_KEY] = ActionType.HOT_KEY
+    key: Union[str, List[str]] = Field(
+        description=(
+            "A single key or a list of keys. Keys are pressed in order and "
+            "released in reverse order, e.g. 'enter' or ['ctrl', 'shift', 'esc']."
+        )
+    )
 
-#     @model_validator(mode="after")
-#     def key_not_empty(self):
-#         if not self.key:
-#             raise ValueError(f"{self.type.value}: key must not be empty.")
-#         if isinstance(self.key, list) and len(self.key) == 0:
-#             raise ValueError("key list must not be empty.")
-#         return self
+    @field_validator("key")
+    @classmethod
+    def key_not_empty(cls, v):
+        if isinstance(v, str):
+            if v == "":
+                raise ValueError("key must not be empty.")
+        elif isinstance(v, list):
+            if not v:
+                raise ValueError("key list must not be empty.")
+            if any(not isinstance(k, str) or k == "" for k in v):
+                raise ValueError("key list items must be non-empty strings.")
+        return v
 
 
 class ScrollAction(BaseAction):
@@ -168,7 +172,7 @@ class LastActionVerdict(str, Enum):
     """当前屏幕截图与动作执行前屏幕截图有差异，但未达到预期屏幕状态（可能出错，或出现弹窗、错误跳转等意外情况）。"""
 
     NO_CHANGE = "no_change"
-    """当前屏幕截图与动作执行前屏幕截图几乎无差异，上一步动作可能无效（动作类型无效或者坐标无效）。"""
+    """当前屏幕截图与动作执行前屏幕截图几乎无差异，上一步动作可能无效（动作类型、坐标或按键无效）。"""
 
 Action = Annotated[
     Union[
@@ -177,6 +181,7 @@ Action = Annotated[
         LeftDoubleClickAction,
         LeftClickDragAction,
         TypeTextAction,
+        HotKeyAction,
         ScrollAction,
         FinishAction,
     ],

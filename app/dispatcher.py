@@ -11,7 +11,7 @@ _VALID_MODIFIERS = {"ctrl", "alt", "shift", "win", "cmd", "command", "option"}
 # 允许的滚动方向
 _VALID_DIRECTIONS = {"up", "down", "left", "right"}
 
-# key_down / key_up / key_press 允许的键名（可扩充）
+# hot_key / key_down / key_up 允许的键名（可扩充）
 _VALID_KEYS = {
     # 字母
     *"abcdefghijklmnopqrstuvwxyz",
@@ -250,9 +250,10 @@ class ActionDispatcher:
         return {"type": "ok"}
 
     # ---------------------------------------------------------
-    # key press / down / up
+    # hot key / down / up
     # ---------------------------------------------------------
-    def _do_key_press(self, action):
+    def _do_hot_key(self, action):
+        """按下并释放单个按键或组合键：按顺序按下，再按相反顺序释放。"""
         self._require(action, "key")
         key = action["key"]
 

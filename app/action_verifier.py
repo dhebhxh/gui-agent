@@ -19,15 +19,20 @@ class ActionVerifier:
                 "local": {"changed_ratio": float, "mean_diff": float} | None,
                 "global": {"changed_ratio": float, "mean_diff": float} | None,
             }
-            截图缺失 / 解码失败 / 锚点缺失时，对应值为 None。
+            截图缺失 / 解码失败时，对应值为 None。
+            动作不含坐标（如 hot_key）时 local 为 None，global 仍正常计算。
         """
         old_img, new_img = self._decode_screenshots(old_screenshot, new_screenshot)
         if old_img is None:
             return {"local": None, "global": None}
 
+        # 全局差分与动作坐标无关，始终计算（hot_key 等无坐标动作也需要）
+        global_diff = self._compare(old_img, new_img)
+
+        # 局部差分依赖动作坐标；无坐标动作（如 hot_key）只保留全局差分
         x, y = self._get_anchor_point(last_action)
         if x is None or y is None:
-            return {"local": None, "global": None}
+            return {"local": None, "global": global_diff}
 
         region = self._get_region(x, y, elements, old_img.shape)
 
@@ -35,7 +40,6 @@ class ActionVerifier:
             old_img[region["y1"]:region["y2"], region["x1"]:region["x2"]],
             new_img[region["y1"]:region["y2"], region["x1"]:region["x2"]],
         )
-        global_diff = self._compare(old_img, new_img)
 
         return {"local": local_diff, "global": global_diff}
 

@@ -71,6 +71,7 @@ ACTION_DESCRIPTIONS = {
     "left_double_click": "左键双击",
     "left_click_drag": "左键拖拽",
     "type_text": "输入文本",
+    "hot_key": "快捷键操作",
     "scroll": "滚动",
 }
 
@@ -176,6 +177,7 @@ def build_planner_node(cfg: AgentConfig):
             "\t- left_double_click：左键双击，必须指定（x, y）坐标，按需传入修饰键，用于打开文件或桌面上的应用软件。\n" \
             "\t- left_click_drag：左键拖拽，必须指定起始坐标（start_x, start_y）和结束坐标（end_x, end_y），按需传入修饰键。\n" \
             "\t- type_text：在指定的（x，y）处输入文本，动作执行的时候会先用鼠标单击聚焦指定的坐标，然后输入指定的文本内容（text）。\n" \
+            "\t- hot_key：按下并释放单个按键或组合快捷键，不需要坐标。key 为一个按键字符串或按键列表（如 \"enter\" 或 [\"ctrl\", \"shift\", \"esc\"]），动作会按给定顺序依次按下所有按键，再按相反顺序依次释放；适用于打开任务管理器、复制、粘贴、保存等快捷键操作。\n" \
             "\t- scroll：在指定的（x，y）处滚动，需要指定滚动方向（direction，如 up/down）和滚动量（amount）。\n" \
             "\t- finish：结束动作，无额外参数，用于表示最终目标已完成。"
 
