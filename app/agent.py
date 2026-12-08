@@ -38,7 +38,15 @@ class GUIAgent:
             "messages": [],
             "history": [],
 
+            "local_diff": None,
+            "global_diff": None,
+
+            "last_action_verdict": None,
+            "verification_reason": None,
+            "screen_state": None,
+
             "action": None,
+            "plan_reasoning": None,
             "expected_screen_state": None,
 
             "step": 1,

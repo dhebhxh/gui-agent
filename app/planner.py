@@ -1,139 +1,40 @@
+import logging
+import time
 
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, AIMessage
 
 from state import AgentState
 from config import AgentConfig
-from schema import AgentOutputSchema, ActionType
-from prompts import SYSTEM_PROMPT, PLANNER_USER_TEMPLATE, INITIAL_PLANNER_USER_TEMPLATE
-
-import base64
-import json
-import logging
-import time
+from schema import PlannerOutputSchema, ActionType
+from prompts import (
+    PLANNER_SYSTEM_PROMPT,
+    PLANNER_USER_TEMPLATE,
+    INITIAL_PLANNER_USER_TEMPLATE,
+    AVAILABLE_ACTIONS_PROMPT,
+)
+from formatters import format_action, format_elements, format_history, format_verdict
+from llm_utils import image_block, dump_llm_input
 
 logger = logging.getLogger(__name__)
 
 
-def _dump_llm_input(llm_input) -> str:
-    lines = []
-
-    for message in llm_input:
-        role = message.get("role")
-        content = message.get("content")
-
-        lines.append("[role] " + str(role))
-
-        if isinstance(content, str):
-            lines.append("[content] " + content)
-
-        elif isinstance(content, list):
-            for block in content:
-                block_type = block.get("type")
-
-                if block_type == "text":
-                    lines.append("[text] " + str(block.get("text")))
-
-                elif block_type == "image_url":
-                    image_url = block.get("image_url", {})
-                    url = image_url.get("url", "")
-                    lines.append("[image] <" + str(len(url)) + " chars>")
-
-                else:
-                    lines.append("[block] type=" + str(block_type))
-
-        lines.append("")
-
-    return "\n".join(lines)
-
-
-def _format_elements(elements: list[dict]) -> str:
-    if not elements:
-        return "（当前屏幕未检测到可用元素）"
-
-    lines = []
-    for i, element in enumerate(elements, start=1):
-        bbox = element.get("bbox")
-        if not bbox or len(bbox) != 4:
-            continue
-
-        x1, y1, x2, y2 = bbox
-        cx = round((x1 + x2) / 2)
-        cy = round((y1 + y2) / 2)
-
-        lines.append(f"{i}. {element.get('type', 'Unknown')} 中心点=({cx}, {cy})")
-
-    return "\n".join(lines)
-
-ACTION_DESCRIPTIONS = {
-    "left_single_click": "左键单击",
-    "right_single_click": "右键单击",
-    "left_double_click": "左键双击",
-    "left_click_drag": "左键拖拽",
-    "type_text": "输入文本",
-    "hot_key": "快捷键操作",
-    "scroll": "滚动",
-}
-
-VERDICT_DESCRIPTIONS = {
-    "success": "该动作产生了预期中的屏幕变化",
-    "unexpected_change": "屏幕发生了变化，但与预期不符，可能出现了意外情况",
-    "no_change": "屏幕几乎没有变化，该动作可能没有生效",
-}
-
-
-def format_action(action: dict) -> str:
-    if not isinstance(action, dict):
-        return "执行了一个未知动作"
-
-    action_type = action.get("type", "unknown")
-    desc = ACTION_DESCRIPTIONS.get(action_type, action_type)
-
-    x = action.get("x")
-    y = action.get("y")
-
-    if x is not None and y is not None:
-        return f"在坐标 ({x}, {y}) 执行了{desc}"
-
-    return f"执行了{desc}"
-
-
-def format_verdict(verdict) -> str:
-    if hasattr(verdict, "value"):
-        verdict = verdict.value
-    return VERDICT_DESCRIPTIONS.get(verdict, f"评估结果为 {verdict}")
-
-
-def format_history_entry(entry: dict) -> str:
-    step = entry.get("step")
-
-    if step == 0:
-        screen_state = entry.get("screen_state")
-
-        return (
-            f"初始屏幕状态：{screen_state}"
-        )
+def _format_verification(verdict, reason, screen_state) -> dict:
+    """把 Verifier 的输出整理成 Planner 提示词中的展示文本。"""
+    if verdict:
+        verdict_text = f"{verdict}（{format_verdict(verdict)}）"
     else:
-        action_text = format_action(entry.get("action"))
-        screen_state = entry.get("screen_state") or "（未记录屏幕状态）"
-        verdict_text = format_verdict(entry.get("action_verdict"))
+        verdict_text = "未提供验证结果（请以当前屏幕为准重新规划）"
 
-        return (
-            f"第 {step} 步｜执行的动作：{action_text}\n"
-            f"执行完之后的屏幕状态：{screen_state}\n"
-            f"评估结果：{verdict_text}"
-        )
-
-def _format_history(history: list[dict]) -> str:
-    if not history:
-        return "（尚无已完成的动作）"
-
-    return "\n\n".join(format_history_entry(entry) for entry in history)
+    return {
+        "verification_verdict": verdict_text,
+        "verification_reason": reason or "（Verifier 未提供判断依据）",
+        "verifier_screen_state": screen_state or "（Verifier 未提供当前屏幕状态）",
+    }
 
 
 def build_planner_node(cfg: AgentConfig):
 
-    # Initialize chat model
     llm = ChatOpenAI(
         model=cfg.model_name,
         base_url=cfg.base_url,
@@ -141,54 +42,56 @@ def build_planner_node(cfg: AgentConfig):
         temperature=cfg.temperature,
         max_tokens=cfg.max_tokens,
     )
-
-    # Structured output
-    llm_with_structure = llm.with_structured_output(AgentOutputSchema)
+    llm_with_structure = llm.with_structured_output(PlannerOutputSchema)
 
     def planner_node(state: AgentState) -> dict:
 
-        logger.info(
-            "node=planner step=%d",
-            state.get("step")
-        )
+        step = state.get("step") or 1
+
+        logger.info("node=planner step=%d", step)
 
         start = time.time()
 
-        # 1. Prepare previous action context
-        resize_info = state.get("resize_info")
+        # 1. 读取 Verifier 的验证结论。Planner 不再自行验证上一步动作。
+        last_action = state.get("action")
+        last_expected_screen_state = state.get("expected_screen_state")
+        verification = _format_verification(
+            state.get("last_action_verdict"),
+            state.get("verification_reason"),
+            state.get("screen_state"),
+        )
+
+        logger.info(
+            "planner input | step=%d verdict=%s last_action=%s history_size=%d",
+            step,
+            state.get("last_action_verdict"),
+            (last_action or {}).get("type"),
+            len(state.get("history") or []),
+        )
+
+        # 2. 准备当前屏幕信息。
+        resize_info = state.get("resize_info") or {}
         width = resize_info.get("resized_width")
         height = resize_info.get("resized_height")
 
-        screen_elements = _format_elements(state.get("elements"))
+        screen_elements = format_elements(
+            state.get("elements") or [],
+            max_elements=cfg.max_elements_in_prompt,
+        )
 
         goal = state.get("goal")
-        history = state.get("history")
-        formatted_history = _format_history(history)
-        step = state.get("step")
+        formatted_history = format_history(state.get("history") or [])
 
-        last_action = state.get("action")
-        last_expected_screen_state = state.get("expected_screen_state")
-
-        global_diff = state.get("global_diff")
-        local_diff = state.get("local_diff")
-
-        available_actions_prompt = "\t- left_single_click：左键单击，必须指定（x, y）坐标，按需传入修饰键。\n" \
-            "\t- right_single_click：右键单击，必须指定（x, y）坐标，按需传入修饰键，用于呼出上下文菜单。\n" \
-            "\t- left_double_click：左键双击，必须指定（x, y）坐标，按需传入修饰键，用于打开文件或桌面上的应用软件。\n" \
-            "\t- left_click_drag：左键拖拽，必须指定起始坐标（start_x, start_y）和结束坐标（end_x, end_y），按需传入修饰键。\n" \
-            "\t- type_text：在指定的（x，y）处输入文本，动作执行的时候会先用鼠标单击聚焦指定的坐标，然后输入指定的文本内容（text）。\n" \
-            "\t- hot_key：按下并释放单个按键或组合快捷键，不需要坐标。key 为一个按键字符串或按键列表（如 \"enter\" 或 [\"ctrl\", \"shift\", \"esc\"]），动作会按给定顺序依次按下所有按键，再按相反顺序依次释放；适用于打开任务管理器、复制、粘贴、保存等快捷键操作。\n" \
-            "\t- scroll：在指定的（x，y）处滚动，需要指定滚动方向（direction，如 up/down）和滚动量（amount）。\n" \
-            "\t- finish：结束动作，无额外参数，用于表示最终目标已完成。"
-
-        # 2. Build planner prompt
-        if step == 1:
+        # 3. 构造 Planner 提示词。
+        #    第一次循环没有验证结果，使用初始规划模板；
+        #    其余步骤都把 Verifier 的结论作为既定事实交给 Planner。
+        if step <= 1:
             user_text = INITIAL_PLANNER_USER_TEMPLATE.format(
                 width=width,
                 height=height,
                 screen_elements=screen_elements,
                 goal=goal,
-                available_actions=available_actions_prompt,
+                available_actions=AVAILABLE_ACTIONS_PROMPT,
             )
         else:
             user_text = PLANNER_USER_TEMPLATE.format(
@@ -196,108 +99,86 @@ def build_planner_node(cfg: AgentConfig):
                 height=height,
                 screen_elements=screen_elements,
                 goal=goal,
-                history=formatted_history,
+                last_action=format_action(last_action),
+                last_expected_screen_state=(
+                    last_expected_screen_state or "（未记录上一步预期屏幕状态）"
+                ),
+                verification_verdict=verification["verification_verdict"],
+                verification_reason=verification["verification_reason"],
+                verifier_screen_state=verification["verifier_screen_state"],
                 step=step,
-                last_action=last_action,
-                last_expected_screen_state=last_expected_screen_state,
-                global_diff=global_diff,
-                local_diff=local_diff,
-                available_actions=available_actions_prompt,
+                history=formatted_history,
+                available_actions=AVAILABLE_ACTIONS_PROMPT,
             )
 
-        # 3. Prepare screenshot
         user_image = state.get("resized_screenshot")
-
-        if isinstance(user_image, bytes):
-            b64_str = base64.b64encode(user_image).decode("utf-8")
-        else:
-            b64_str = user_image
 
         llm_input = [
             {
                 "role": "system",
-                "content": SYSTEM_PROMPT
+                "content": PLANNER_SYSTEM_PROMPT,
             },
             {
                 "role": "user",
                 "content": [
                     {
                         "type": "text",
-                        "text": user_text
+                        "text": user_text,
                     },
-                    {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": f"data:image/png;base64,{b64_str}"
-                        }
-                    },
-                ]
+                    image_block(user_image),
+                ],
             },
         ]
 
-        # 4. Log full LLM input
         logger.debug(
-            "llm input | step=%d\n%s",
-            state.get("step"),
-            _dump_llm_input(llm_input)
+            "planner llm input | step=%d\n%s",
+            step,
+            dump_llm_input(llm_input),
         )
 
-        # 5. Call LLM
-        logger.info("llm call start")
+        # 4. 独立调用 VLLM，只做动作规划。
+        logger.info("planner llm call start | step=%d", step)
 
         llm_start = time.time()
-
-        llm_output: AgentOutputSchema = llm_with_structure.invoke(
-            llm_input
+        llm_output: PlannerOutputSchema = llm_with_structure.invoke(llm_input)
+        logger.info(
+            "planner llm call end | step=%d latency=%.2fs",
+            step,
+            time.time() - llm_start,
         )
 
         logger.info(
-            "llm call end | latency=%.2fs",
-            time.time() - llm_start
+            "planner llm output | step=%d\n%s",
+            step,
+            llm_output.model_dump_json(indent=2),
         )
 
-        # 6. Extract structured output
-        screen_state = llm_output.screen_state
-        last_action_verdict= llm_output.last_action_verdict
-        action = llm_output.action.model_dump(exclude_none=True)
+        # 5. 提取结构化输出。
+        #    动作统一序列化成 JSON 字典（type 为字符串），
+        #    与 Executor 的 action["type"] / 坐标字段格式保持一致。
+        action = llm_output.action.model_dump(mode="json", exclude_none=True)
+        plan_reasoning = llm_output.reasoning
         expected_screen_state = llm_output.expected_screen_state
-
-
-        history_entry = {
-            "step": step - 1,
-            "action": last_action,
-            "action_verdict": last_action_verdict,
-            "screen_state": screen_state,
-        }
-        history.append(history_entry)
-        
-        logger.info(
-            "llm output | step=%d\n%s",
-            state.get("step"),
-            llm_output.model_dump_json(indent=2)
-        )
+        finished = llm_output.action.type == ActionType.FINISH
 
         logger.info(
-            "planner done | step=%d action=%s total_time=%.2fs",
-            state.get("step"),
+            "planner done | step=%d action=%s finished=%s total_time=%.2fs",
+            step,
             action.get("type"),
-            time.time() - start
+            finished,
+            time.time() - start,
         )
 
-        # 7. Update agent state
+        # 6. 更新状态。history 由 Verifier 写入，Planner 不再修改。
         return {
             "action": action,
+            "plan_reasoning": plan_reasoning,
             "expected_screen_state": expected_screen_state,
-            "history": history,
             "messages": [
                 HumanMessage(content=user_text),
-                AIMessage(content=last_action_verdict or ""),
-                AIMessage(content=expected_screen_state or ""),
+                AIMessage(content=plan_reasoning or ""),
             ],
-            "finished": (
-                llm_output.action.type == ActionType.FINISH
-            ),
-            
+            "finished": finished,
         }
 
     return planner_node

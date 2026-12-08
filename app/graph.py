@@ -6,6 +6,17 @@ from executor import build_executor_node
 from verifier import build_verifier_node
 
 def build_graph(cfg):
+    """
+    Agent 主循环（每个 step 包含一次 Verifier VLLM 调用和一次 Planner VLLM 调用）：
+
+        Perception -> Verifier -> Planner -> Executor -> Perception -> ...
+
+    - Perception：截图、缩放、元素检测，并把上一帧保存到 old_* 字段；
+    - Verifier：对比动作执行前后的屏幕，独立调用 VLLM 判断上一步动作是否达到预期；
+      第一次循环没有上一步动作，由 Verifier 内部走边界分支，不调用 VLLM；
+    - Planner：读取 Verifier 的结论和当前屏幕，独立调用 VLLM 规划下一步动作；
+    - Executor：执行 Planner 给出的动作，step + 1 后回到 Perception。
+    """
 
     g = StateGraph(AgentState)
 

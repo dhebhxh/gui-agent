@@ -162,7 +162,7 @@ class FinishAction(BaseAction):
     type: Literal[ActionType.FINISH] = ActionType.FINISH
 
 # ---------------------------------------------------------
-# 4. Discriminated union + top-level output schema
+# 4. Discriminated union
 # ---------------------------------------------------------
 class LastActionVerdict(str, Enum):
     SUCCESS = "success"
@@ -173,6 +173,9 @@ class LastActionVerdict(str, Enum):
 
     NO_CHANGE = "no_change"
     """当前屏幕截图与动作执行前屏幕截图几乎无差异，上一步动作可能无效（动作类型、坐标或按键无效）。"""
+
+# 第一次循环没有上一步动作，由 Verifier 的边界条件直接写入该结论，不经过 VLLM。
+FIRST_STEP_VERDICT = "first_step"
 
 Action = Annotated[
     Union[
@@ -188,25 +191,56 @@ Action = Annotated[
     Field(discriminator="type"),
 ]
 
-class AgentOutputSchema(BaseModel):
+# ---------------------------------------------------------
+# 5. Verifier output schema
+# ---------------------------------------------------------
+class VerifierOutputSchema(BaseModel):
+    """Verifier 的唯一职责：判断上一步动作是否达到预期屏幕状态。"""
+
     screen_state: str = Field(
         description=(
-            "概括当前截图中主要内容，包括宏观的窗口和布局，还有微观的元素和文本"
+            "对动作执行后（当前）屏幕截图的静态描述，包括宏观的窗口和布局，"
+            "以及微观的元素和文本。只描述当前这一帧屏幕上存在或不存在的元素，"
+            "禁止使用描述状态转移过程的词。该字段供 Planner 参考。"
         )
     )
 
     last_action_verdict: LastActionVerdict = Field(
         description=(
             "对上一步动作执行结果的判断，三选一："
-            "success（有变化且达到预期屏幕状态）、"
-            "unexpected_change（有变化但未达到预期屏幕状态）、"
-            "no_change（与动作执行前几乎无差异）。"
-            "若当前是第一步、不存在上一步动作，填 success。"
+            "success（两张截图有差异，且当前屏幕达到预期屏幕状态）、"
+            "unexpected_change（有差异，但当前屏幕未达到预期屏幕状态）、"
+            "no_change（两张截图几乎无差异，动作可能未生效）。"
+        )
+    )
+
+    verification_reason: str = Field(
+        description=(
+            "得出该验证结论的判断依据。请结合动作执行前后的截图差异、"
+            "上一步动作及其预期屏幕状态简要说明，不要提出下一步动作建议。"
+        )
+    )
+
+
+# ---------------------------------------------------------
+# 6. Planner output schema
+# ---------------------------------------------------------
+class PlannerOutputSchema(BaseModel):
+    """Planner 的唯一职责：根据验证结论和当前屏幕规划下一步动作。"""
+
+    reasoning: str = Field(
+        description=(
+            "结合 Verifier 的验证结论和当前屏幕状态，说明当前任务进展、"
+            "是否需要调整策略，以及为什么选择下一步动作。"
+            "不要重新判定上一步动作是否成功。"
         )
     )
 
     action: Action = Field(
-        description="下一步要执行的动作，只能从给定的动作列表中选择；若最终目标已实现，选择结束动作。"
+        description=(
+            "下一步要执行的动作，只能从给定的动作列表中选择；"
+            "若最终目标已实现，选择结束动作。"
+        )
     )
 
     expected_screen_state: str = Field(
