@@ -3,6 +3,7 @@ import time
 
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, AIMessage
+from pydantic import ValidationError
 
 from state import AgentState
 from config import AgentConfig
@@ -25,6 +26,66 @@ from formatters import (
 from llm_utils import image_block, dump_llm_input
 
 logger = logging.getLogger(__name__)
+
+# 结构化输出校验失败时的最大尝试次数（含首次调用）。
+MAX_LLM_OUTPUT_ATTEMPTS = 3
+
+
+def _format_validation_error(exc: ValidationError) -> str:
+    """把 Pydantic 校验错误压成一行，便于写日志和回喂给模型。"""
+    errors = exc.errors()
+    if not errors:
+        return str(exc).splitlines()[0]
+    err = errors[0]
+    loc = ".".join(str(part) for part in err.get("loc", ()))
+    return f"{loc}: {err.get('msg')}"
+
+
+def _invoke_planner_llm(llm_with_structure, llm_input, step):
+    """调用结构化输出模型，输出未通过 Schema 校验时重试。
+
+    模型偶尔会把非法取值写进动作（例如 modifiers=['right']），
+    Pydantic 校验会抛 ValidationError。这里把错误信息回喂给模型重试，
+    避免一次偶发输出直接让 Planner 崩溃。
+    """
+    last_error = None
+
+    for attempt in range(1, MAX_LLM_OUTPUT_ATTEMPTS + 1):
+        try:
+            output = llm_with_structure.invoke(llm_input)
+        except ValidationError as exc:
+            last_error = exc
+            reason = _format_validation_error(exc)
+            logger.warning(
+                "planner llm output invalid | step=%d attempt=%d/%d error=%s",
+                step,
+                attempt,
+                MAX_LLM_OUTPUT_ATTEMPTS,
+                reason,
+            )
+            if attempt == MAX_LLM_OUTPUT_ATTEMPTS:
+                break
+            llm_input = llm_input + [
+                {
+                    "role": "user",
+                    "content": (
+                        f"上一次输出未通过动作格式校验，错误信息：{reason}。"
+                        "请重新输出，严格使用给定的动作类型和字段；"
+                        "modifiers 只能取 ctrl/alt/shift/win/cmd/command/option，"
+                        "不要包含鼠标按键 right/left/middle。"
+                    ),
+                }
+            ]
+        else:
+            if attempt > 1:
+                logger.info(
+                    "planner llm output recovered | step=%d attempt=%d",
+                    step,
+                    attempt,
+                )
+            return output
+
+    raise last_error
 
 
 def _format_verification(verdict, reason, screen_state) -> dict:
@@ -175,7 +236,9 @@ def build_planner_node(cfg: AgentConfig):
         logger.info("planner llm call start | step=%d", step)
 
         llm_start = time.time()
-        llm_output: PlannerOutputSchema = llm_with_structure.invoke(llm_input)
+        llm_output: PlannerOutputSchema = _invoke_planner_llm(
+            llm_with_structure, llm_input, step
+        )
         logger.info(
             "planner llm call end | step=%d latency=%.2fs",
             step,

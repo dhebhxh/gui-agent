@@ -7,6 +7,7 @@ AVAILABLE_ACTIONS_PROMPT = """
 	- hot_key：按下并释放单个按键或组合快捷键，不需要坐标。key 为一个按键字符串或按键列表（如 "enter" 或 ["ctrl", "shift", "esc"]），动作会按给定顺序依次按下所有按键，再按相反顺序依次释放；适用于打开任务管理器、复制、粘贴、保存等快捷键操作。
 	- scroll：在指定的（x，y）处滚动，需要指定滚动方向（direction，如 up/down）和滚动量（amount）。
 	- finish：结束动作，无额外参数，用于表示最终目标已完成。
+	- 关于 modifiers：只允许 ctrl、alt、shift、win、cmd、command、option 这些修饰键；鼠标左键/右键/中键由 type 决定，不要写进 modifiers。
 """
 
 

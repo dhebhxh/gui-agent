@@ -3,6 +3,12 @@ from typing import Annotated, Optional, List, Literal, Union
 from enum import Enum
 
 
+# 允许的修饰键，与 dispatcher 的 _VALID_MODIFIERS 保持一致。
+# 用 Literal 而不是 str：结构化输出时 JSON Schema 会直接枚举合法值，
+# 从源头阻止模型把鼠标按键（right / left / middle）写进 modifiers。
+ModifierKey = Literal["ctrl", "alt", "shift", "win", "cmd", "command", "option"]
+
+
 # ---------------------------------------------------------
 # 1. Action type enum (covers all Dispatcher operations)
 # ---------------------------------------------------------
@@ -48,6 +54,14 @@ class BaseAction(BaseModel):
             raise ValueError("Coordinates must be integers, not booleans.")
         return v
 
+    @field_validator("modifiers", check_fields=False, mode="before")
+    @classmethod
+    def normalize_modifier_case(cls, v):
+        """先统一小写再做 Literal 校验：大小写不敏感，但合法取值仍受枚举约束。"""
+        if isinstance(v, list):
+            return [m.lower() if isinstance(m, str) else m for m in v]
+        return v
+
 
 # ---------------------------------------------------------
 # 3. Action models
@@ -71,27 +85,42 @@ class LeftSingleClickAction(BaseAction):
     type: Literal[ActionType.LEFT_SINGLE_CLICK] = ActionType.LEFT_SINGLE_CLICK
     x: int = Field(description="X coordinate to click.")
     y: int = Field(description="Y coordinate to click.")
-    modifiers: Optional[List[str]] = Field(
+    modifiers: Optional[List[ModifierKey]] = Field(
         default=None,
-        description="Modifier keys held during the click, e.g. ['ctrl', 'shift'].",
+        description=(
+            "Modifier keys held during the click, e.g. ['ctrl', 'shift']. "
+            "Allowed values: ctrl, alt, shift, win, cmd, command, option. "
+            "Never put mouse buttons (right/left/middle) here; the button is "
+            "already determined by 'type'."
+        ),
     )
 
 class RightSingleClickAction(BaseAction):
     type: Literal[ActionType.RIGHT_SINGLE_CLICK] = ActionType.RIGHT_SINGLE_CLICK
     x: int = Field(description="X coordinate to click.")
     y: int = Field(description="Y coordinate to click.")
-    modifiers: Optional[List[str]] = Field(
+    modifiers: Optional[List[ModifierKey]] = Field(
         default=None,
-        description="Modifier keys held during the click, e.g. ['ctrl', 'shift'].",
+        description=(
+            "Modifier keys held during the click, e.g. ['ctrl', 'shift']. "
+            "Allowed values: ctrl, alt, shift, win, cmd, command, option. "
+            "Never put mouse buttons (right/left/middle) here; the button is "
+            "already determined by 'type'."
+        ),
     )
     
 class LeftDoubleClickAction(BaseAction):
     type: Literal[ActionType.LEFT_DOUBLE_CLICK] = ActionType.LEFT_DOUBLE_CLICK
     x: int = Field(description="X coordinate to double click.")
     y: int = Field(description="Y coordinate to double click.")
-    modifiers: Optional[List[str]] = Field(
+    modifiers: Optional[List[ModifierKey]] = Field(
         default=None,
-        description="Modifier keys held during the double click, e.g. ['ctrl', 'shift'].",
+        description=(
+            "Modifier keys held during the double click, e.g. ['ctrl', 'shift']. "
+            "Allowed values: ctrl, alt, shift, win, cmd, command, option. "
+            "Never put mouse buttons (right/left/middle) here; the button is "
+            "already determined by 'type'."
+        ),
     )
 
 # # 未加入最终可选择动作列表
@@ -108,9 +137,13 @@ class LeftClickDragAction(BaseAction):
     start_y: int = Field(description="Drag start Y coordinate.")
     end_x: int = Field(description="Drag end X coordinate.")
     end_y: int = Field(description="Drag end Y coordinate.")
-    modifiers: Optional[List[str]] = Field(
+    modifiers: Optional[List[ModifierKey]] = Field(
         default=None,
-        description="Modifier keys held during the drag.",
+        description=(
+            "Modifier keys held during the drag. "
+            "Allowed values: ctrl, alt, shift, win, cmd, command, option. "
+            "Never put mouse buttons (right/left/middle) here."
+        ),
     )
 
 class TypeTextAction(BaseAction):
