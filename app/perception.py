@@ -126,6 +126,34 @@ def build_perception_node(cfg: AgentConfig):
         orig_png = base64.b64decode(img_base64)
         logger.debug("screenshot decoded | %d bytes", len(orig_png))
 
+        # 获取前台窗口信息。失败时降级为空，不影响截图和后续动作。
+        window_info = {}
+        win_start = time.time()
+        try:
+            win_resp = requests.get(f"{local_server_url}/window", timeout=3)
+            win_resp.raise_for_status()
+            win_data = win_resp.json()
+            if win_data.get("status") == "success":
+                window_info = {
+                    "title": win_data.get("title") or "",
+                    "os": win_data.get("os") or "",
+                }
+            else:
+                logger.warning("server returned non-success window info | %s", win_data)
+            logger.info(
+                "http request | GET /window status=%d latency=%.3fs title=%r os=%r",
+                win_resp.status_code,
+                time.time() - win_start,
+                window_info.get("title"),
+                window_info.get("os"),
+            )
+        except Exception as e:
+            logger.warning(
+                "http request | GET /window latency=%.3fs error=%s",
+                time.time() - win_start,
+                e,
+            )
+
         # save original screenshot
         ts = time.strftime("%Y%m%d_%H%M%S")
         ms = int(time.time() * 1000) % 1000
@@ -182,7 +210,9 @@ def build_perception_node(cfg: AgentConfig):
         return {
             "old_resized_screenshot": old_resized_screenshot,
             "old_elements": old_elements,
-            
+
+            "window_info": window_info,
+
             "orig_screenshot": orig_png,
             "resized_screenshot": resized_png,
             "resize_info": resize_info,

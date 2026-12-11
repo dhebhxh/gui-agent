@@ -27,6 +27,10 @@ class GUIAgent:
         init_state = {
             "goal": goal,
 
+            "window_info": None,
+            "active_skills": [],
+            "loaded_skill_names": [],
+
             "old_resized_screenshot": None,
             "old_elements": [],
 

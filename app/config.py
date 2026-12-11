@@ -17,6 +17,14 @@ class AgentConfig:
 
     local_server_url: str = "http://127.0.0.1:8001/"
 
+    # skills config
+    # SKILLS_ENABLED=0 可以关闭技能注入，用于基线对比
+    skills_enabled: bool = os.getenv("SKILLS_ENABLED", "1") == "1"
+    skills_dir: str = "skills"
+    skills_max_active: int = 1
+    skills_max_chars: int = 1200
+    skills_min_score: int = 3
+
     # image resize config
     factor: int = 28
     min_pixels: int = 256 * 28 * 28

@@ -13,7 +13,14 @@ from prompts import (
     INITIAL_PLANNER_USER_TEMPLATE,
     AVAILABLE_ACTIONS_PROMPT,
 )
-from formatters import format_action, format_elements, format_history, format_verdict
+from formatters import (
+    format_action,
+    format_elements,
+    format_history,
+    format_skills,
+    format_verdict,
+    format_window_info,
+)
 from llm_utils import image_block, dump_llm_input
 
 logger = logging.getLogger(__name__)
@@ -82,7 +89,27 @@ def build_planner_node(cfg: AgentConfig):
         goal = state.get("goal")
         formatted_history = format_history(state.get("history") or [])
 
-        # 3. 构造 Planner 提示词。
+        # 3. 注入技能与前台窗口信息。
+        #    技能放在 system prompt 中，明确其优先级高于模型先验知识；
+        #    窗口信息放到 user 文本里，靠近当前截图，方便模型判断所处应用。
+        skill_block = format_skills(
+            state.get("active_skills") or [],
+            max_chars=cfg.skills_max_chars,
+        )
+        system_prompt = PLANNER_SYSTEM_PROMPT
+        if skill_block:
+            system_prompt = system_prompt + "\n\n" + skill_block
+
+        window_info = format_window_info(state.get("window_info"))
+
+        logger.info(
+            "planner skills | step=%d active=%s chars=%d",
+            step,
+            [skill.get("name") for skill in (state.get("active_skills") or [])],
+            len(skill_block),
+        )
+
+        # 4. 构造 Planner 提示词。
         #    第一次循环没有验证结果，使用初始规划模板；
         #    其余步骤都把 Verifier 的结论作为既定事实交给 Planner。
         if step <= 1:
@@ -91,6 +118,7 @@ def build_planner_node(cfg: AgentConfig):
                 height=height,
                 screen_elements=screen_elements,
                 goal=goal,
+                window_info=window_info,
                 available_actions=AVAILABLE_ACTIONS_PROMPT,
             )
         else:
@@ -99,6 +127,7 @@ def build_planner_node(cfg: AgentConfig):
                 height=height,
                 screen_elements=screen_elements,
                 goal=goal,
+                window_info=window_info,
                 last_action=format_action(last_action),
                 last_expected_screen_state=(
                     last_expected_screen_state or "（未记录上一步预期屏幕状态）"
@@ -116,7 +145,7 @@ def build_planner_node(cfg: AgentConfig):
         llm_input = [
             {
                 "role": "system",
-                "content": PLANNER_SYSTEM_PROMPT,
+                "content": system_prompt,
             },
             {
                 "role": "user",
@@ -136,7 +165,7 @@ def build_planner_node(cfg: AgentConfig):
             dump_llm_input(llm_input),
         )
 
-        # 4. 独立调用 VLLM，只做动作规划。
+        # 5. 独立调用 VLLM，只做动作规划。
         logger.info("planner llm call start | step=%d", step)
 
         llm_start = time.time()
@@ -153,7 +182,7 @@ def build_planner_node(cfg: AgentConfig):
             llm_output.model_dump_json(indent=2),
         )
 
-        # 5. 提取结构化输出。
+        # 6. 提取结构化输出。
         #    动作统一序列化成 JSON 字典（type 为字符串），
         #    与 Executor 的 action["type"] / 坐标字段格式保持一致。
         action = llm_output.action.model_dump(mode="json", exclude_none=True)
@@ -169,7 +198,7 @@ def build_planner_node(cfg: AgentConfig):
             time.time() - start,
         )
 
-        # 6. 更新状态。history 由 Verifier 写入，Planner 不再修改。
+        # 7. 更新状态。history 由 Verifier 写入，Planner 不再修改。
         return {
             "action": action,
             "plan_reasoning": plan_reasoning,

@@ -93,6 +93,80 @@ def format_diff(diff: Optional[dict]) -> str:
     )
 
 
+def format_window_info(window: Optional[dict]) -> str:
+    """把前台窗口信息格式化成 Planner 可读的一行文本。"""
+    if not isinstance(window, dict) or not window.get("title"):
+        return "未知（以截图为准）"
+
+    title = str(window.get("title")).strip()
+    if len(title) > 120:
+        title = title[:117] + "..."
+
+    os_name = str(window.get("os") or "").strip()
+    if os_name:
+        return f"{title}（{os_name}）"
+    return title
+
+
+_SKILL_HEADER = (
+    "<skills>\n"
+    "以下是与当前任务相关的技能说明，来自项目技能库。\n"
+    "技能优先于你的先验知识；当技能与你的记忆冲突时，以技能为准。\n"
+    "如果当前屏幕与技能描述不一致，以当前屏幕为准。\n"
+)
+
+_SKILL_FOOTER = (
+    "\n</skills>\n"
+    "如果本步动作参考了技能，请在 reasoning 开头写 [skill: 技能名]。"
+)
+
+_SKILL_TRUNCATION = "\n……（技能正文已截断，请按已给部分执行）\n"
+
+
+def format_skills(skills: list[dict], max_chars: int = 1200) -> str:
+    """把 active_skills 渲染成注入 Planner 的 <skills> 块。
+
+    max_chars 控制整个块的字符数上限，避免技能正文挤占截图和历史的上下文。
+    """
+    if not skills or max_chars <= 0:
+        return ""
+
+    fixed = len(_SKILL_HEADER) + len(_SKILL_FOOTER)
+    if fixed >= max_chars:
+        return ""
+
+    parts: list[str] = []
+    used = fixed
+
+    for skill in skills:
+        if not isinstance(skill, dict):
+            continue
+
+        name = skill.get("name") or "unknown"
+        version = skill.get("version", 1)
+        body = str(skill.get("body") or "").strip()
+        if not body:
+            continue
+
+        block = f"\n## 技能：{name}（v{version}）\n{body}\n"
+
+        if used + len(block) > max_chars:
+            remain = max_chars - used - len(_SKILL_TRUNCATION)
+            if remain < 200 and parts:
+                break
+            if remain <= 0:
+                break
+            block = block[:remain].rstrip() + _SKILL_TRUNCATION
+
+        parts.append(block)
+        used += len(block)
+
+    if not parts:
+        return ""
+
+    return _SKILL_HEADER + "".join(parts) + _SKILL_FOOTER
+
+
 def format_elements(elements: list[dict], max_elements: Optional[int] = None) -> str:
     if not elements:
         return "（当前屏幕未检测到可用元素）"

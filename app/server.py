@@ -1,14 +1,43 @@
 from fastapi import FastAPI, HTTPException
 from dispatcher import ActionDispatcher
 import base64
+import logging
+import platform
 from pydantic import BaseModel
 from typing import Dict, Any
+
+try:
+    import pygetwindow as gw
+except Exception:  # pragma: no cover - 非 Windows 环境仍然可以启动服务
+    gw = None
+
+logger = logging.getLogger(__name__)
+
+_TARGET_OS = platform.platform()
 
 app = FastAPI()
 dispatcher = ActionDispatcher()
 
 class ActionRequest(BaseModel):
     action: Dict[str, Any]
+
+
+@app.get("/window")
+def get_window():
+    """返回被操作电脑的前台窗口标题和操作系统，供 Agent 做技能检索。"""
+    title = ""
+    if gw is not None:
+        try:
+            win = gw.getActiveWindow()
+            title = win.title if win is not None else ""
+        except Exception as exc:
+            logger.warning("get active window failed | %s", exc)
+
+    return {
+        "status": "success",
+        "title": title,
+        "os": _TARGET_OS,
+    }
 
 @app.get("/screenshot")
 def get_screenshot():
