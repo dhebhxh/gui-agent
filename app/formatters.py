@@ -194,6 +194,25 @@ def format_elements(elements: list[dict], max_elements: Optional[int] = None) ->
     return "\n".join(lines)
 
 
+_ELEMENTS_SECTION_TEMPLATE = "\n当前屏幕提取出的元素包括:\n{screen_elements}\n"
+
+
+def format_elements_section(
+    elements: list[dict],
+    max_elements: Optional[int] = None,
+    enabled: bool = False,
+) -> str:
+    """按开关渲染 Planner 提示词中的屏幕元素区块。
+
+    enabled=False（默认）时返回空字符串，提示词中不会出现元素列表。
+    """
+    if not enabled:
+        return ""
+    return _ELEMENTS_SECTION_TEMPLATE.format(
+        screen_elements=format_elements(elements, max_elements=max_elements)
+    )
+
+
 def format_history_entry(entry: dict) -> str:
     step = entry.get("step")
 

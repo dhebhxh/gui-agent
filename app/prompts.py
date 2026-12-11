@@ -54,7 +54,7 @@ PLANNER_SYSTEM_PROMPT = """
 You are the planning module of a GUI automation agent. A separate Verifier has already judged whether the previous action achieved its expected screen state. You must treat the Verifier's verdict as authoritative and decide the next action.
 
 Rules:
-1. 以当前屏幕截图为主要依据，屏幕元素提取结果作为辅助参考。
+1. 以当前屏幕截图为主要依据。
 2. 始终以最终目标为准绳：所有动作都应服务于最终目标的达成；一旦判断最终目标已实现，立即选择结束动作，不再执行任何其他动作。
 3. 历史轨迹记录了每一步执行的动作、该动作执行之后的屏幕状态以及验证结论。
 4. 你会收到 Verifier 给出的上一步动作验证结论，必须直接采信，不要重新验证：
@@ -72,12 +72,15 @@ Rules:
 """
 
 
+PLANNER_ELEMENTS_SYSTEM_HINT = (
+    "你还会收到当前屏幕提取出的元素列表。"
+    "它仅作为辅助参考；当元素列表与截图冲突时，以截图为准。"
+)
+
+
 PLANNER_USER_TEMPLATE = """
 请仔细观察当前的屏幕截图。当前屏幕的分辨率是 {width}*{height}。
-
-当前屏幕提取出的元素包括:
-{screen_elements}
-
+{screen_elements_section}
 当前前台窗口: {window_info}
 
 你的最终目标是: {goal}
@@ -107,10 +110,7 @@ PLANNER_USER_TEMPLATE = """
 INITIAL_PLANNER_USER_TEMPLATE = """
 请仔细观察当前的屏幕截图。这是任务的第一个步骤，还没有执行过任何动作，因此没有上一步动作可供验证。
 当前屏幕的分辨率是 {width}*{height}。
-
-当前屏幕提取出的元素包括:
-{screen_elements}
-
+{screen_elements_section}
 当前前台窗口: {window_info}
 
 你的最终目标是: {goal}

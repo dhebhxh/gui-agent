@@ -30,5 +30,6 @@ vllm serve /root/autodl-tmp/Qwen2.5-VL-7B-Instruct-clean \
 - 校验：`cd app && python skill_registry.py --validate`；
 - 模拟检索：`python skill_registry.py --match "结束 WPS Office 进程" --window "任务管理器"`；
 - 默认启用技能注入；设置 `SKILLS_ENABLED=0` 可关闭，用于 A/B 基线；
+- 屏幕元素列表默认不加入 Planner 提示词；设置 `ELEMENTS_IN_PROMPT_ENABLED=1` 可开启，用于 A/B 对比；
 - 新增/修改技能后下一步自动生效，无需重启 Agent；
 - 目标机需要运行包含 `GET /window` 的最新 `server.py`；如果该端点不可用，Agent 会降级为只按目标和屏幕描述检索，不影响主流程。

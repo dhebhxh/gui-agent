@@ -9,13 +9,14 @@ from config import AgentConfig
 from schema import PlannerOutputSchema, ActionType
 from prompts import (
     PLANNER_SYSTEM_PROMPT,
+    PLANNER_ELEMENTS_SYSTEM_HINT,
     PLANNER_USER_TEMPLATE,
     INITIAL_PLANNER_USER_TEMPLATE,
     AVAILABLE_ACTIONS_PROMPT,
 )
 from formatters import (
     format_action,
-    format_elements,
+    format_elements_section,
     format_history,
     format_skills,
     format_verdict,
@@ -69,11 +70,12 @@ def build_planner_node(cfg: AgentConfig):
         )
 
         logger.info(
-            "planner input | step=%d verdict=%s last_action=%s history_size=%d",
+            "planner input | step=%d verdict=%s last_action=%s history_size=%d elements_in_prompt=%s",
             step,
             state.get("last_action_verdict"),
             (last_action or {}).get("type"),
             len(state.get("history") or []),
+            cfg.elements_in_prompt_enabled,
         )
 
         # 2. 准备当前屏幕信息。
@@ -81,9 +83,11 @@ def build_planner_node(cfg: AgentConfig):
         width = resize_info.get("resized_width")
         height = resize_info.get("resized_height")
 
-        screen_elements = format_elements(
+        # 元素列表按配置决定是否加入提示词，默认关闭。
+        screen_elements_section = format_elements_section(
             state.get("elements") or [],
             max_elements=cfg.max_elements_in_prompt,
+            enabled=cfg.elements_in_prompt_enabled,
         )
 
         goal = state.get("goal")
@@ -97,6 +101,8 @@ def build_planner_node(cfg: AgentConfig):
             max_chars=cfg.skills_max_chars,
         )
         system_prompt = PLANNER_SYSTEM_PROMPT
+        if cfg.elements_in_prompt_enabled:
+            system_prompt = system_prompt + "\n\n" + PLANNER_ELEMENTS_SYSTEM_HINT
         if skill_block:
             system_prompt = system_prompt + "\n\n" + skill_block
 
@@ -116,7 +122,7 @@ def build_planner_node(cfg: AgentConfig):
             user_text = INITIAL_PLANNER_USER_TEMPLATE.format(
                 width=width,
                 height=height,
-                screen_elements=screen_elements,
+                screen_elements_section=screen_elements_section,
                 goal=goal,
                 window_info=window_info,
                 available_actions=AVAILABLE_ACTIONS_PROMPT,
@@ -125,7 +131,7 @@ def build_planner_node(cfg: AgentConfig):
             user_text = PLANNER_USER_TEMPLATE.format(
                 width=width,
                 height=height,
-                screen_elements=screen_elements,
+                screen_elements_section=screen_elements_section,
                 goal=goal,
                 window_info=window_info,
                 last_action=format_action(last_action),

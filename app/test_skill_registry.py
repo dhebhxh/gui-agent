@@ -13,7 +13,11 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from formatters import format_skills, format_window_info  # noqa: E402
+from formatters import (  # noqa: E402
+    format_elements_section,
+    format_skills,
+    format_window_info,
+)
 from prompts import INITIAL_PLANNER_USER_TEMPLATE, PLANNER_USER_TEMPLATE  # noqa: E402
 from skill_registry import (  # noqa: E402
     Skill,
@@ -479,7 +483,7 @@ def test_planner_templates_include_window_info():
     common = {
         "width": 1280,
         "height": 720,
-        "screen_elements": "1. Button",
+        "screen_elements_section": "当前屏幕提取出的元素包括:\n1. Button\n",
         "goal": "打开任务管理器",
         "window_info": "桌面（Windows-11）",
         "available_actions": "- hot_key",
@@ -488,6 +492,7 @@ def test_planner_templates_include_window_info():
     initial = INITIAL_PLANNER_USER_TEMPLATE.format(**common)
     assert "桌面（Windows-11）" in initial
     assert "<skills>" in initial
+    assert "1. Button" in initial
 
     normal = PLANNER_USER_TEMPLATE.format(
         **common,
@@ -501,4 +506,43 @@ def test_planner_templates_include_window_info():
     )
     assert "桌面（Windows-11）" in normal
     assert "<skills>" in normal
+    assert "1. Button" in normal
+
+
+def test_planner_templates_omit_elements_section_when_disabled():
+    common = {
+        "width": 1280,
+        "height": 720,
+        "screen_elements_section": "",
+        "goal": "打开任务管理器",
+        "window_info": "桌面（Windows-11）",
+        "available_actions": "- hot_key",
+    }
+
+    initial = INITIAL_PLANNER_USER_TEMPLATE.format(**common)
+    assert "当前屏幕提取出的元素包括" not in initial
+
+    normal = PLANNER_USER_TEMPLATE.format(
+        **common,
+        last_action="...",
+        last_expected_screen_state="...",
+        verification_verdict="...",
+        verification_reason="...",
+        verifier_screen_state="...",
+        step=2,
+        history="...",
+    )
+    assert "当前屏幕提取出的元素包括" not in normal
+
+
+def test_format_elements_section_switch():
+    elements = [{"type": "Button", "bbox": [0, 0, 10, 10]}]
+
+    assert format_elements_section(elements) == ""
+    assert format_elements_section(elements, enabled=False) == ""
+
+    section = format_elements_section(elements, enabled=True)
+    assert "当前屏幕提取出的元素包括" in section
+    assert "Button" in section
+    assert "中心点=(5, 5)" in section
 

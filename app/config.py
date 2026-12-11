@@ -15,6 +15,13 @@ class AgentConfig:
     max_steps: int = 10
     max_elements_in_prompt: int = 60
 
+    # 是否把屏幕元素列表加入 Planner 提示词
+    # 基准测试表明不加入元素列表效果更好，因此默认关闭；
+    # 设置 ELEMENTS_IN_PROMPT_ENABLED=1 可以重新开启，用于对比实验。
+    elements_in_prompt_enabled: bool = (
+        os.getenv("ELEMENTS_IN_PROMPT_ENABLED", "0") == "1"
+    )
+
     local_server_url: str = "http://127.0.0.1:8001/"
 
     # skills config
