@@ -1,7 +1,7 @@
 被截图和操作的电脑：
 进到app目录
 uvicorn server:app --host 0.0.0.0 --port 8001
-ssh -CNg -R 8001:127.0.0.1:8001 -p 26523 root@connect.westc.seetacloud.com
+ssh -CNg -R 8001:127.0.0.1:8001 -p 43700 root@connect.westd.seetacloud.com
 
 跑agent循环和推理的电脑：
 基模：
