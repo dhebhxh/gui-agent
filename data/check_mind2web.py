@@ -1,7 +1,11 @@
+"""查看 Mind2Web 原始 Parquet 分片的字段与数据结构（手动调试脚本）。"""
+
 import json
 import pyarrow.parquet as pq
 
-PARQUET = "/root/autodl-tmp/mind2web_raw/data/train-00000-of-00027-4d11798d7219186d.parquet"
+PARQUET = (
+    "/root/autodl-tmp/mind2web_raw/data/train-00000-of-00027-4d11798d7219186d.parquet"
+)
 
 pf = pq.ParquetFile(PARQUET)
 row = next(pf.iter_batches(batch_size=1)).to_pylist()[0]
@@ -65,7 +69,9 @@ if isinstance(pcs, list):
             try:
                 parsed = json.loads(first)
                 print(f"  parsed type: {type(parsed)}")
-                print(f"  parsed keys: {list(parsed.keys()) if isinstance(parsed, dict) else 'not dict'}")
+                print(
+                    f"  parsed keys: {list(parsed.keys()) if isinstance(parsed, dict) else 'not dict'}"
+                )
             except Exception as e:
                 print(f"  json.loads 失败: {e}")
 
@@ -77,4 +83,6 @@ print(f"type: {type(shot)}")
 if isinstance(shot, dict):
     print(f"keys: {list(shot.keys())}")
     for kk, vv in shot.items():
-        print(f"  {kk}: type={type(vv)}, len={len(vv) if hasattr(vv, '__len__') else 'N/A'}, preview={repr(vv)[:100]}")
+        print(
+            f"  {kk}: type={type(vv)}, len={len(vv) if hasattr(vv, '__len__') else 'N/A'}, preview={repr(vv)[:100]}"
+        )

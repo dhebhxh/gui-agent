@@ -1,16 +1,25 @@
-# logging_config.py
+"""日志初始化：同时输出到控制台和本次运行的日志文件。"""
+
 import logging
-import sys
 import os
+import sys
 
 _CONFIGURED = False
+
 ALLOWED_PREFIXES = ("agent", "perception", "planner", "executor", "verifier")
+"""只把业务模块的日志写入文件，避免第三方库刷屏。"""
+
 
 class OnlyMyLogsFilter(logging.Filter):
+    """仅允许项目业务模块的日志通过，供文件 handler 使用。"""
+
     def filter(self, record: logging.LogRecord) -> bool:
         return record.name.startswith(ALLOWED_PREFIXES)
-    
+
+
 def setup_logging(level: str = "INFO", log_file: str = None):
+    """初始化根 logger；同一进程内重复调用只生效一次。"""
+    global _CONFIGURED
     global _CONFIGURED
     if _CONFIGURED:
         return

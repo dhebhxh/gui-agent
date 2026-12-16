@@ -67,7 +67,6 @@ def select_active(
         if match is not None:
             kept.append(match)
 
-    # 切换：避免因为新候选只高 1~2 分就频繁换技能。
     if max_active == 1 and kept:
         current = kept[0]
         best_new = candidates[0]
@@ -102,7 +101,6 @@ def select_active(
         selected.append(match)
         selected_names.add(match.skill.name)
 
-    # 按字符上限裁剪：优先保留高分技能；至少留一条，交给 formatters 截断。
     selected.sort(key=lambda item: (item.score, item.skill.priority), reverse=True)
     kept_state: list[dict] = []
     total_chars = 0

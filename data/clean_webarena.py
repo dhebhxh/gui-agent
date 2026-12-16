@@ -1,3 +1,5 @@
+"""清洗 WebArena 数据：原始数据缺少截图，用占位图构造统一格式样本。"""
+
 import os
 import json
 import glob
@@ -9,76 +11,66 @@ import pyarrow.parquet as pq
 
 from common import UnifiedSample
 
-# ==========================================
-# 核心工具：生成占位图
-# ==========================================
+
 def create_placeholder_image(text: str) -> bytes:
     """
     因为 WebArena 没有真实截图，生成一张黑底白字的占位图
     """
-    img = Image.new('RGB', (1280, 720), color='black')
+    img = Image.new("RGB", (1280, 720), color="black")
     draw = ImageDraw.Draw(img)
     draw.text((20, 20), f"WebArena Task:\n{text[:100]}...", fill="white")
-    
+
     img_byte_arr = BytesIO()
-    img.save(img_byte_arr, format='PNG')
+    img.save(img_byte_arr, format="PNG")
     return img_byte_arr.getvalue()
 
 
-# ==========================================
-# 主处理流程 (全量遍历)
-# ==========================================
 def clean_webarena_all(parquet_dir: str = "webarena_raw") -> List[UnifiedSample]:
+    """读取 WebArena Parquet 数据并构造占位图样本列表。"""
     print("开始处理数据集: WebArena (全量遍历)")
-    
-    unified_samples = []
-    
-    stats = {
-        "total_scanned": 0,
-        "success": 0,
-        "fail_other": 0
-    }
 
-    # 获取所有 parquet 文件并排序
+    unified_samples = []
+
+    stats = {"total_scanned": 0, "success": 0, "fail_other": 0}
+
     parquet_files = sorted(glob.glob(os.path.join(parquet_dir, "*.parquet")))
     if not parquet_files:
         print(f"错误: 在 {parquet_dir} 找不到 Parquet 文件。")
         return []
-    
+
     print(f"共发现 {len(parquet_files)} 个数据分片，开始逐个读取...")
 
     for file_idx, target_file in enumerate(parquet_files):
-        print(f"正在处理分片 [{file_idx + 1}/{len(parquet_files)}]: {os.path.basename(target_file)}")
+        print(
+            f"正在处理分片 [{file_idx + 1}/{len(parquet_files)}]: {os.path.basename(target_file)}"
+        )
 
         try:
             pf = pq.ParquetFile(target_file)
-            
-            # 按批次流式读取
+
             for batch in pf.iter_batches(batch_size=50):
                 rows = batch.to_pylist()
-                
+
                 for row in rows:
                     stats["total_scanned"] += 1
-                    
+
                     task_id = str(row.get("task_id", ""))
                     intent = row.get("intent", "Unknown Task")
                     start_urls = row.get("start_urls", [])
-                    
+
                     try:
-                        # 1. 生成占位图
+
                         image_bytes = create_placeholder_image(intent)
-                        
-                        # 2. 构造初始占位动作
+
                         action = {
                             "thought": f"At the start URL. Need to execute the task: {intent}",
                             "type": "left_click",
                             "x": 640,
-                            "y": 360
+                            "y": 360,
                         }
-                        
-                        # 3. 提取 URL
+
                         url = start_urls[0] if start_urls else ""
-                        
+
                         sample = UnifiedSample(
                             goal_id=task_id,
                             goal_desc=intent,
@@ -89,14 +81,13 @@ def clean_webarena_all(parquet_dir: str = "webarena_raw") -> List[UnifiedSample]
                             metadata={
                                 "url": url,
                                 "eval": row.get("eval", ""),
-                                "intent_template": row.get("intent_template", "")
-                            }
+                                "intent_template": row.get("intent_template", ""),
+                            },
                         )
-                        
+
                         unified_samples.append(sample)
                         stats["success"] += 1
 
-                        # 打印进度 (每成功 500 条提示一次)
                         if stats["success"] % 500 == 0:
                             print(f"  当前已成功提取: {stats['success']} 条...")
 
@@ -108,7 +99,6 @@ def clean_webarena_all(parquet_dir: str = "webarena_raw") -> List[UnifiedSample]
             print(f"读取分片 {target_file} 时发生异常: {e}")
             continue
 
-    # 打印最终统计报告
     print("-" * 40)
     print("WebArena 全量清洗报告")
     print("-" * 40)
@@ -120,9 +110,10 @@ def clean_webarena_all(parquet_dir: str = "webarena_raw") -> List[UnifiedSample]
 
     return unified_samples
 
+
 if __name__ == "__main__":
     samples = clean_webarena_all(parquet_dir="webarena_raw")
-    
+
     if samples:
         with open("webarena_full.pkl", "wb") as f:
             pickle.dump(samples, f, protocol=pickle.HIGHEST_PROTOCOL)

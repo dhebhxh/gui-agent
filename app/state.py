@@ -1,14 +1,21 @@
-from typing import TypedDict, Annotated, List, Optional
+"""Agent 在 LangGraph 各节点之间共享的状态结构。"""
+
+from typing import Annotated, List, Optional, TypedDict
+
 from langgraph.graph.message import add_messages
 
+
 class AgentState(TypedDict):
+    """一次任务执行过程中累积的状态，各节点只更新自己负责的字段。
+
+    Perception 维护截图、缩放信息和元素列表；SkillRouter 维护当前生效的技能；
+    Verifier 写入上一步动作的验证结论和屏幕描述；Planner 写入动作和预期屏幕状态。
+    """
+
     goal: str
 
-    # 被操作电脑的前台窗口信息，由 Perception 通过本地 /window 接口获取
-    # 例如 {"title": "任务管理器", "os": "Windows-11-10.0.22631-SP0"}
     window_info: Optional[dict]
 
-    # 当前生效的技能（含正文），跨 step 保持；由 SkillRouter 写入
     active_skills: List[dict]
     loaded_skill_names: List[str]
 
@@ -22,16 +29,13 @@ class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
     history: list[dict]
 
-    # Perception / ActionVerifier 产出的动作执行前后差分，供 Verifier 使用
     local_diff: Optional[dict]
     global_diff: Optional[dict]
 
-    # Verifier 输出：上一步动作验证结论、判断依据、当前屏幕静态描述
     last_action_verdict: Optional[str]
     verification_reason: Optional[str]
     screen_state: Optional[str]
 
-    # Planner 输出：下一步动作、决策理由、动作执行后的预期屏幕状态
     action: Optional[dict]
     plan_reasoning: Optional[str]
     expected_screen_state: Optional[str]

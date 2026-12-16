@@ -1,3 +1,9 @@
+"""Verifier 与 Planner 使用的中文提示词模板。
+
+这里只存放字符串常量，不包含任何业务逻辑；修改提示词前建议同步更新
+对应节点的测试和文档。
+"""
+
 AVAILABLE_ACTIONS_PROMPT = """
 	- left_single_click：左键单击，必须指定（x, y）坐标，按需传入修饰键。
 	- right_single_click：右键单击，必须指定（x, y）坐标，按需传入修饰键，用于呼出上下文菜单。

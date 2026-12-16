@@ -14,9 +14,7 @@ def image_block(image) -> dict:
     """构造 OpenAI 兼容的 image_url 内容块。"""
     return {
         "type": "image_url",
-        "image_url": {
-            "url": f"data:image/png;base64,{encode_image(image)}"
-        },
+        "image_url": {"url": f"data:image/png;base64,{encode_image(image)}"},
     }
 
 

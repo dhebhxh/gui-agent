@@ -1,4 +1,4 @@
-"""pytest 配置：让 app/ 下的裸模块（state、progress_guard 等）可被导入。"""
+"""pytest 配置：让 app/ 下的裸模块（state、config 等）可被导入。"""
 
 import sys
 from pathlib import Path

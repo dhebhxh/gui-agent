@@ -1,10 +1,14 @@
-from state import AgentState
-from langgraph.graph import StateGraph, END
-from perception import build_perception_node
-from skill_router import build_skill_router_node
-from planner import build_planner_node
+"""构建 Agent 的 LangGraph 工作流，定义节点、循环与终止条件。"""
+
+from langgraph.graph import END, StateGraph
+
 from executor import build_executor_node
+from perception import build_perception_node
+from planner import build_planner_node
+from skill_router import build_skill_router_node
+from state import AgentState
 from verifier import build_verifier_node
+
 
 def build_graph(cfg):
     """
@@ -26,8 +30,8 @@ def build_graph(cfg):
     g.add_node("perception", build_perception_node(cfg))
     g.add_node("verifier", build_verifier_node(cfg))
     g.add_node("skill_router", build_skill_router_node(cfg))
-    g.add_node("planner",    build_planner_node(cfg))
-    g.add_node("executor",   build_executor_node(cfg))
+    g.add_node("planner", build_planner_node(cfg))
+    g.add_node("executor", build_executor_node(cfg))
 
     g.set_entry_point("perception")
 
@@ -37,11 +41,12 @@ def build_graph(cfg):
     g.add_edge("executor", "perception")
 
     def should_continue(state: AgentState) -> str:
+        """Planner 完成后决定执行动作还是结束任务。"""
         if state.get("finished"):
             return "end"
         if state.get("step") >= cfg.max_steps:
             return "end"
-        
+
         return "continue"
 
     g.add_conditional_edges(

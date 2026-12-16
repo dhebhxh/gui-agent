@@ -1,38 +1,24 @@
-from pydantic import BaseModel, Field, field_validator, ConfigDict
-from typing import Annotated, Optional, List, Literal, Union
+"""Planner 与 Verifier 的结构化输出 Schema，以及可执行动作的 Pydantic 模型。"""
+
 from enum import Enum
+from typing import Annotated, List, Literal, Optional, Union
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-# 允许的修饰键，与 dispatcher 的 _VALID_MODIFIERS 保持一致。
-# 用 Literal 而不是 str：结构化输出时 JSON Schema 会直接枚举合法值，
-# 从源头阻止模型把鼠标按键（right / left / middle）写进 modifiers。
 ModifierKey = Literal["ctrl", "alt", "shift", "win", "cmd", "command", "option"]
+"""允许出现在动作 modifiers 字段中的修饰键。"""
 
 
-# ---------------------------------------------------------
-# 1. Action type enum (covers all Dispatcher operations)
-# ---------------------------------------------------------
 class ActionType(str, Enum):
-    # SCREENSHOT = "screenshot"
-    # CURSOR_POSITION = "cursor_position"
-    # MOUSE_MOVE = "mouse_move"
+    """模型可选择并交给 Executor 执行的动作类型。"""
 
     LEFT_SINGLE_CLICK = "left_single_click"
     RIGHT_SINGLE_CLICK = "right_single_click"
-    # MIDDLE_CLICK = "middle_click"
+
     LEFT_DOUBLE_CLICK = "left_double_click"
 
     LEFT_CLICK_DRAG = "left_click_drag"
-
-    # LEFT_MOUSE_DOWN = "left_mouse_down"
-    # LEFT_MOUSE_UP = "left_mouse_up"
-    # RIGHT_MOUSE_DOWN = "right_mouse_down"
-    # RIGHT_MOUSE_UP = "right_mouse_up"
-    # MIDDLE_MOUSE_DOWN = "middle_mouse_down"
-    # MIDDLE_MOUSE_UP = "middle_mouse_up"
-
-    # KEY_DOWN = "key_down"
-    # KEY_UP = "key_up"
 
     HOT_KEY = "hot_key"
 
@@ -41,13 +27,17 @@ class ActionType(str, Enum):
     FINISH = "finish"
 
 
-# ---------------------------------------------------------
-# 2. Base action: shared fields, strict config, coord guard
-# ---------------------------------------------------------
 class BaseAction(BaseModel):
+    """所有动作的基类：禁止多余字段，并统一校验坐标和修饰键。
+
+    修饰键用 Literal 限定为固定枚举，避免模型把鼠标按键写进 modifiers。
+    """
+
     model_config = ConfigDict(extra="forbid")
 
-    @field_validator("x", "y", "start_x", "start_y", "end_x", "end_y", check_fields=False)
+    @field_validator(
+        "x", "y", "start_x", "start_y", "end_x", "end_y", check_fields=False
+    )
     @classmethod
     def coords_must_not_be_bool(cls, v):
         if isinstance(v, bool):
@@ -63,25 +53,9 @@ class BaseAction(BaseModel):
         return v
 
 
-# ---------------------------------------------------------
-# 3. Action models
-# ---------------------------------------------------------
-# # 未加入最终可选择动作列表
-# class ScreenshotAction(BaseAction):
-#     type: Literal[ActionType.SCREENSHOT] = ActionType.SCREENSHOT
-
-# # 未加入最终可选择动作列表
-# class CursorPositionAction(BaseAction):
-#     type: Literal[ActionType.CURSOR_POSITION] = ActionType.CURSOR_POSITION
-
-# # 未加入最终可选择动作列表
-# class MouseMoveAction(BaseAction):
-#     type: Literal[ActionType.MOUSE_MOVE] = ActionType.MOUSE_MOVE
-#     x: int = Field(description="Target X coordinate of the cursor.")
-#     y: int = Field(description="Target Y coordinate of the cursor.")
-
-
 class LeftSingleClickAction(BaseAction):
+    """左键单击动作。"""
+
     type: Literal[ActionType.LEFT_SINGLE_CLICK] = ActionType.LEFT_SINGLE_CLICK
     x: int = Field(description="X coordinate to click.")
     y: int = Field(description="Y coordinate to click.")
@@ -95,7 +69,10 @@ class LeftSingleClickAction(BaseAction):
         ),
     )
 
+
 class RightSingleClickAction(BaseAction):
+    """右键单击动作，常用于打开上下文菜单。"""
+
     type: Literal[ActionType.RIGHT_SINGLE_CLICK] = ActionType.RIGHT_SINGLE_CLICK
     x: int = Field(description="X coordinate to click.")
     y: int = Field(description="Y coordinate to click.")
@@ -108,8 +85,11 @@ class RightSingleClickAction(BaseAction):
             "already determined by 'type'."
         ),
     )
-    
+
+
 class LeftDoubleClickAction(BaseAction):
+    """左键双击动作，常用于打开文件或应用图标。"""
+
     type: Literal[ActionType.LEFT_DOUBLE_CLICK] = ActionType.LEFT_DOUBLE_CLICK
     x: int = Field(description="X coordinate to double click.")
     y: int = Field(description="Y coordinate to double click.")
@@ -123,15 +103,10 @@ class LeftDoubleClickAction(BaseAction):
         ),
     )
 
-# # 未加入最终可选择动作列表
-# class MouseButtonAction(BaseAction):
-#     type: Literal[
-#         ActionType.LEFT_MOUSE_DOWN, ActionType.LEFT_MOUSE_UP,
-#         ActionType.RIGHT_MOUSE_DOWN, ActionType.RIGHT_MOUSE_UP,
-#         ActionType.MIDDLE_MOUSE_DOWN, ActionType.MIDDLE_MOUSE_UP,
-#     ]
 
 class LeftClickDragAction(BaseAction):
+    """按住左键从起点拖拽到终点。"""
+
     type: Literal[ActionType.LEFT_CLICK_DRAG] = ActionType.LEFT_CLICK_DRAG
     start_x: int = Field(description="Drag start X coordinate.")
     start_y: int = Field(description="Drag start Y coordinate.")
@@ -146,11 +121,20 @@ class LeftClickDragAction(BaseAction):
         ),
     )
 
+
 class TypeTextAction(BaseAction):
+    """先点击输入框获得焦点，再粘贴文本。"""
+
     type: Literal[ActionType.TYPE_TEXT] = ActionType.TYPE_TEXT
-    x: int = Field(description="X coordinate of the input field to focus before typing.")
-    y: int = Field(description="Y coordinate of the input field to focus before typing.")
-    text: str = Field(description="Text to type. Supports unicode and newlines. Must not be empty.")
+    x: int = Field(
+        description="X coordinate of the input field to focus before typing."
+    )
+    y: int = Field(
+        description="Y coordinate of the input field to focus before typing."
+    )
+    text: str = Field(
+        description="Text to type. Supports unicode and newlines. Must not be empty."
+    )
 
     @field_validator("text")
     @classmethod
@@ -159,7 +143,10 @@ class TypeTextAction(BaseAction):
             raise ValueError("text must not be empty.")
         return v
 
+
 class HotKeyAction(BaseAction):
+    """按下单个按键或一组组合键。"""
+
     type: Literal[ActionType.HOT_KEY] = ActionType.HOT_KEY
     key: Union[str, List[str]] = Field(
         description=(
@@ -183,21 +170,28 @@ class HotKeyAction(BaseAction):
 
 
 class ScrollAction(BaseAction):
+    """在指定位置向上/下/左/右滚动。"""
+
     type: Literal[ActionType.SCROLL] = ActionType.SCROLL
     direction: Literal["up", "down", "left", "right"] = Field(
         description="Scroll direction."
     )
-    amount: Optional[int] = Field(default=1, description="Scroll amount in wheel steps.")
+    amount: Optional[int] = Field(
+        default=1, description="Scroll amount in wheel steps."
+    )
     x: int = Field(description="X coordinate of the scroll position.")
     y: int = Field(description="Y coordinate of the scroll position.")
 
+
 class FinishAction(BaseAction):
+    """结束任务，不再执行其他动作。"""
+
     type: Literal[ActionType.FINISH] = ActionType.FINISH
 
-# ---------------------------------------------------------
-# 4. Discriminated union
-# ---------------------------------------------------------
+
 class LastActionVerdict(str, Enum):
+    """Verifier 对上一动作执行结果的三种判定。"""
+
     SUCCESS = "success"
     """当前屏幕截图与动作执行前屏幕截图有差异，且已达到预期屏幕状态。"""
 
@@ -207,7 +201,7 @@ class LastActionVerdict(str, Enum):
     NO_CHANGE = "no_change"
     """当前屏幕截图与动作执行前屏幕截图几乎无差异，上一步动作可能无效（动作类型、坐标或按键无效）。"""
 
-# 第一次循环没有上一步动作，由 Verifier 的边界条件直接写入该结论，不经过 VLLM。
+
 FIRST_STEP_VERDICT = "first_step"
 
 Action = Annotated[
@@ -224,9 +218,7 @@ Action = Annotated[
     Field(discriminator="type"),
 ]
 
-# ---------------------------------------------------------
-# 5. Verifier output schema
-# ---------------------------------------------------------
+
 class VerifierOutputSchema(BaseModel):
     """Verifier 的唯一职责：判断上一步动作是否达到预期屏幕状态。"""
 
@@ -255,9 +247,6 @@ class VerifierOutputSchema(BaseModel):
     )
 
 
-# ---------------------------------------------------------
-# 6. Planner output schema
-# ---------------------------------------------------------
 class PlannerOutputSchema(BaseModel):
     """Planner 的唯一职责：根据验证结论和当前屏幕规划下一步动作。"""
 

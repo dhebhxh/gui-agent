@@ -1,17 +1,23 @@
+"""Perception 节点：从目标机截图、缩放、保存并检测界面元素。"""
+
 import base64
-import time, os
-from screen_parser_detector import ScreenParserDetector
-from state import AgentState
-import cv2, numpy as np
-import requests
 import logging
-from config import AgentConfig
-from PIL import Image
+import os
+import time
 from io import BytesIO
+
+import cv2
+import numpy as np
+import requests
+from PIL import Image
 from qwen_vl_utils.vision_process import smart_resize
 
+from config import AgentConfig
+from screen_parser import ScreenParser
+from state import AgentState
 
 logger = logging.getLogger(__name__)
+
 
 _RESAMPLING_MAP = {
     "nearest": Image.Resampling.NEAREST,
@@ -21,8 +27,17 @@ _RESAMPLING_MAP = {
     "bicubic": Image.Resampling.BICUBIC,
     "lanczos": Image.Resampling.LANCZOS,
 }
+"""采样算法名称到 PIL 枚举的映射；名称未知表示不缩放。"""
 
-def resize_screenshot(orig_png: bytes, factor: int, min_pixels: int, max_pixels: int, resampling_algorithm: str):
+
+def resize_screenshot(
+    orig_png: bytes,
+    factor: int,
+    min_pixels: int,
+    max_pixels: int,
+    resampling_algorithm: str,
+):
+    """按 Qwen 的像素约束缩放截图，并返回缩放系数供坐标还原使用。"""
     image = Image.open(BytesIO(orig_png)).convert("RGB")
     orig_w, orig_h = image.size
     resampling = _RESAMPLING_MAP.get(resampling_algorithm.lower())
@@ -39,21 +54,14 @@ def resize_screenshot(orig_png: bytes, factor: int, min_pixels: int, max_pixels:
         return orig_png, resize_info
 
     new_h, new_w = smart_resize(
-        orig_h,
-        orig_w,
-        factor=factor,
-        min_pixels=min_pixels,
-        max_pixels=max_pixels
+        orig_h, orig_w, factor=factor, min_pixels=min_pixels, max_pixels=max_pixels
     )
 
     scale_x = new_w / orig_w
     scale_y = new_h / orig_h
 
     if (new_w, new_h) != (orig_w, orig_h):
-        resized_image = image.resize(
-            (new_w, new_h),
-            resampling
-        )
+        resized_image = image.resize((new_w, new_h), resampling)
     else:
         resized_image = image
 
@@ -66,18 +74,15 @@ def resize_screenshot(orig_png: bytes, factor: int, min_pixels: int, max_pixels:
         "resized_width": new_w,
         "resized_height": new_h,
         "scale_x": scale_x,
-        "scale_y": scale_y
+        "scale_y": scale_y,
     }
 
     return resized_png, resize_info
 
+
 def build_perception_node(cfg: AgentConfig):
-    detector = ScreenParserDetector(
-        device=0,
-        conf=0.10,
-        iou=0.10,
-        imgsz=1280
-    )
+    """构造感知节点，初始化检测模型并固定截图缩放配置。"""
+    detector = ScreenParser(device=0, conf=0.10, iou=0.10, imgsz=1280)
 
     local_server_url = cfg.local_server_url.rstrip("/")
     factor = cfg.factor
@@ -88,17 +93,17 @@ def build_perception_node(cfg: AgentConfig):
     screen_element_filter = cfg.screen_element_filter
 
     def perception_node(state: AgentState) -> dict:
-        logger.info(
-            "node=perception step=%d",
-            state.get("step")
-        )
+        """抓取目标机屏幕、保存截图并检测界面元素。
+
+        前台窗口信息获取失败时降级为空，不影响后续感知和动作执行。
+        """
+        logger.info("node=perception step=%d", state.get("step"))
 
         start = time.time()
 
         old_resized_screenshot = state.get("resized_screenshot")
         old_elements = state.get("elements", [])
 
-        # request screenshot
         req_start = time.time()
         try:
             resp = requests.get(f"{local_server_url}/screenshot", timeout=10)
@@ -108,13 +113,13 @@ def build_perception_node(cfg: AgentConfig):
                 "http request | GET /screenshot status=%d latency=%.3fs size=%d",
                 resp.status_code,
                 time.time() - req_start,
-                len(resp.content)
+                len(resp.content),
             )
         except Exception as e:
             logger.error(
                 "http request | GET /screenshot latency=%.3fs error=%s",
                 time.time() - req_start,
-                e
+                e,
             )
             return {"last_result": {"type": "error", "data": str(e)}}
 
@@ -126,7 +131,6 @@ def build_perception_node(cfg: AgentConfig):
         orig_png = base64.b64decode(img_base64)
         logger.debug("screenshot decoded | %d bytes", len(orig_png))
 
-        # 获取前台窗口信息。失败时降级为空，不影响截图和后续动作。
         window_info = {}
         win_start = time.time()
         try:
@@ -154,7 +158,6 @@ def build_perception_node(cfg: AgentConfig):
                 e,
             )
 
-        # save original screenshot
         ts = time.strftime("%Y%m%d_%H%M%S")
         ms = int(time.time() * 1000) % 1000
         orig_path = os.path.join("screenshot", f"orig_{ts}_{ms:03d}.png")
@@ -162,18 +165,15 @@ def build_perception_node(cfg: AgentConfig):
             f.write(orig_png)
         logger.debug("original screenshot saved | path=%s", orig_path)
 
-        # 将原始截图进行缩放调整，并且存储缩放后的图片
-        resized_png, resize_info = resize_screenshot(orig_png, factor, min_pixels, max_pixels, resampling_algorithm)
-        resized_path = os.path.join(
-            "screenshot",
-            f"resized_{ts}_{ms:03d}.png"
+        resized_png, resize_info = resize_screenshot(
+            orig_png, factor, min_pixels, max_pixels, resampling_algorithm
         )
+        resized_path = os.path.join("screenshot", f"resized_{ts}_{ms:03d}.png")
         with open(resized_path, "wb") as f:
             f.write(resized_png)
 
         logger.info(
-            "Screenshot resized | "
-            "%dx%d -> %dx%d | scale_x=%.4f scale_y=%.4f",
+            "Screenshot resized | " "%dx%d -> %dx%d | scale_x=%.4f scale_y=%.4f",
             resize_info["original_width"],
             resize_info["original_height"],
             resize_info["resized_width"],
@@ -182,37 +182,26 @@ def build_perception_node(cfg: AgentConfig):
             resize_info["scale_y"],
         )
 
-        # extract element
         arr = np.frombuffer(resized_png, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
 
         output = detector.process_image(
-            img, 
-            annotate=save_annotated,
-            element_filter=screen_element_filter
+            img, annotate=save_annotated, element_filter=screen_element_filter
         )
 
         annotated_path = None
         if save_annotated and output.get("annotated") is not None:
-            annotated_path = os.path.join(
-                "screenshot",
-                f"annotated_{ts}_{ms:03d}.png"
-            )
+            annotated_path = os.path.join("screenshot", f"annotated_{ts}_{ms:03d}.png")
 
             cv2.imwrite(annotated_path, output["annotated"])
             logger.debug("annotated screenshot saved | path=%s", annotated_path)
 
-        logger.debug(
-            "perception done | total_time=%.2fs",
-            time.time() - start
-        )
+        logger.debug("perception done | total_time=%.2fs", time.time() - start)
 
         return {
             "old_resized_screenshot": old_resized_screenshot,
             "old_elements": old_elements,
-
             "window_info": window_info,
-
             "orig_screenshot": orig_png,
             "resized_screenshot": resized_png,
             "resize_info": resize_info,

@@ -78,7 +78,7 @@ class SkillMatch:
 
 @dataclass(frozen=True)
 class ValidationIssue:
-    level: str  # "error" | "warning"
+    level: str
     skill: str
     message: str
 
@@ -113,9 +113,6 @@ class SkillRegistry:
         self._signature: tuple = ()
         self.reload()
 
-    # ------------------------------------------------------------------
-    # 基础属性
-    # ------------------------------------------------------------------
     @property
     def skills(self) -> list[Skill]:
         return list(self._skills)
@@ -132,9 +129,6 @@ class SkillRegistry:
         self._maybe_reload()
         return self._by_name.get(name)
 
-    # ------------------------------------------------------------------
-    # 加载 / 热更新
-    # ------------------------------------------------------------------
     def _scan_signature(self) -> tuple:
         if not self.root.exists():
             return ()
@@ -250,7 +244,7 @@ class SkillRegistry:
         if len(description) > 200:
             raise ValueError("description is too long (max 200 chars)")
 
-        body = text[match.end():].strip()
+        body = text[match.end() :].strip()
         if not body:
             raise ValueError("body is empty")
         if len(body) > MAX_BODY_CHARS:
@@ -265,7 +259,9 @@ class SkillRegistry:
 
         risk = str(meta.get("risk") or "low").strip().lower()
         if risk not in VALID_RISK:
-            raise ValueError(f"invalid risk {risk!r}; expected one of {sorted(VALID_RISK)}")
+            raise ValueError(
+                f"invalid risk {risk!r}; expected one of {sorted(VALID_RISK)}"
+            )
 
         os_values = tuple(item.lower() for item in _as_str_list(meta.get("os"), "os"))
         for value in os_values:
@@ -278,7 +274,9 @@ class SkillRegistry:
         if not isinstance(triggers, dict):
             raise ValueError("triggers must be a mapping")
 
-        goal_patterns = _as_str_list(triggers.get("goal_patterns"), "triggers.goal_patterns")
+        goal_patterns = _as_str_list(
+            triggers.get("goal_patterns"), "triggers.goal_patterns"
+        )
         for pattern in goal_patterns:
             try:
                 re.compile(pattern)
@@ -308,9 +306,6 @@ class SkillRegistry:
             last_verified=_as_date(meta.get("last_verified"), "last_verified"),
         )
 
-    # ------------------------------------------------------------------
-    # 检索
-    # ------------------------------------------------------------------
     def _score(
         self,
         skill: Skill,
@@ -318,12 +313,16 @@ class SkillRegistry:
         window: dict,
         screen_state: str,
     ) -> tuple[int, tuple[str, ...]]:
+        """按目标、窗口标题和屏幕状态计算匹配分。
+
+        仅窗口标题命中而没有任何目标或屏幕文本信号时，分值会封顶，
+        避免仅仅因为当前打开了某个应用就注入具体操作技能。
+        """
         goal_l = str(goal or "").lower()
         screen_l = str(screen_state or "").lower()
         title_l = str((window or {}).get("title") or "").lower()
         os_l = str((window or {}).get("os") or "").lower()
 
-        # OS 过滤用目标机的 OS；如果拿不到（window_info 为空），不要过滤。
         if skill.os and os_l and not any(value in os_l for value in skill.os):
             return 0, ("os-mismatch",)
 
@@ -346,14 +345,16 @@ class SkillRegistry:
                     score += 6
                     reasons.append(f"pattern:{pattern}")
             except re.error:
-                # 解析阶段已经校验过；这里只是防御。
-                logger.warning("invalid pattern | skill=%s pattern=%r", skill.name, pattern)
+
+                logger.warning(
+                    "invalid pattern | skill=%s pattern=%r", skill.name, pattern
+                )
 
         for app in skill.apps:
             if app.lower() in title_l:
                 score += 4
                 reasons.append(f"app:{app}")
-                # apps 是同一应用的别名，不重复叠加。
+
                 break
 
         for keyword in skill.screen_keywords:
@@ -361,11 +362,8 @@ class SkillRegistry:
                 score += 2
                 reasons.append(f"screen:{keyword}")
 
-        # 窗口标题只作为加分项：如果没有任何目标/屏幕文本信号，
-        # 仅凭“当前打开了 Chrome/Excel”不应该注入一条具体操作技能。
         has_text_signal = any(
-            reason.startswith(("goal:", "pattern:", "screen:"))
-            for reason in reasons
+            reason.startswith(("goal:", "pattern:", "screen:")) for reason in reasons
         )
         if not has_text_signal:
             score = min(score, 2)
@@ -410,9 +408,6 @@ class SkillRegistry:
         ]
         return matches[:limit] if limit is not None else matches
 
-    # ------------------------------------------------------------------
-    # 校验
-    # ------------------------------------------------------------------
     def validate(self) -> list[ValidationIssue]:
         self._maybe_reload()
 
@@ -479,9 +474,6 @@ class SkillRegistry:
         return issues
 
 
-# ----------------------------------------------------------------------
-# 解析辅助
-# ----------------------------------------------------------------------
 def _as_str_list(value, field_name: str) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -539,9 +531,6 @@ def _as_date(value, field_name: str) -> Optional[date]:
     raise ValueError(f"{field_name} must be YYYY-MM-DD")
 
 
-# ----------------------------------------------------------------------
-# CLI
-# ----------------------------------------------------------------------
 def _match_to_dict(match: SkillMatch) -> dict:
     return {
         "name": match.skill.name,
@@ -563,13 +552,17 @@ def _print_match(match: SkillMatch) -> None:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="技能库校验与检索工具")
-    parser.add_argument("--skills-dir", default=None, help="技能目录（默认仓库根目录/skills）")
+    parser.add_argument(
+        "--skills-dir", default=None, help="技能目录（默认仓库根目录/skills）"
+    )
     parser.add_argument("--validate", action="store_true", help="校验所有技能")
     parser.add_argument("--list", action="store_true", help="列出所有技能")
     parser.add_argument("--match", metavar="GOAL", help="按目标文本模拟检索")
     parser.add_argument("--window", default="", help="模拟前台窗口标题")
     parser.add_argument("--screen", default="", help="模拟 Verifier 的 screen_state")
-    parser.add_argument("--min-score", type=int, default=0, help="只显示 >= 该分数的结果")
+    parser.add_argument(
+        "--min-score", type=int, default=0, help="只显示 >= 该分数的结果"
+    )
     parser.add_argument("--limit", type=int, default=None, help="最多显示多少条")
     parser.add_argument("--json", action="store_true", help="以 JSON 输出检索结果")
     parser.add_argument("--verbose", action="store_true", help="输出加载日志")
@@ -613,7 +606,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             limit=args.limit,
         )
         if args.json:
-            print(json.dumps([_match_to_dict(item) for item in matches], ensure_ascii=False, indent=2))
+            print(
+                json.dumps(
+                    [_match_to_dict(item) for item in matches],
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
         else:
             print(f"goal: {args.match!r}")
             if args.window:

@@ -1,12 +1,11 @@
+"""检查 Qwen2.5-VL 多模态 SFT 数据整理器的输出格式与标签 mask。"""
 
 import torch
 
 from PIL import Image
 from transformers import AutoProcessor
 
-from trl.trainer.sft_trainer import (
-    DataCollatorForVisionLanguageModeling
-)
+from trl.trainer.sft_trainer import DataCollatorForVisionLanguageModeling
 
 MODEL_NAME = "Qwen/Qwen2.5-VL-7B-Instruct"
 
@@ -18,28 +17,18 @@ collator = DataCollatorForVisionLanguageModeling(
     completion_only_loss=True,
 )
 
-image = Image.new(
-    "RGB",
-    (640, 480),
-    color="white"
-)
+image = Image.new("RGB", (640, 480), color="white")
 
 examples = [
     {
         "prompt": [
-            {
-                "role": "system",
-                "content": "You are a GUI agent."
-            },
-            {
-                "role": "user",
-                "content": "Click the button on the screenshot."
-            }
+            {"role": "system", "content": "You are a GUI agent."},
+            {"role": "user", "content": "Click the button on the screenshot."},
         ],
         "completion": [
             {
                 "role": "assistant",
-                "content": '{"thought":"","action":{"type":"left_click","x":100,"y":200}}'
+                "content": '{"thought":"","action":{"type":"left_click","x":100,"y":200}}',
             }
         ],
         "images": [image],
@@ -53,11 +42,7 @@ print("\n========== BATCH ==========")
 for key, value in batch.items():
 
     if isinstance(value, torch.Tensor):
-        print(
-            key,
-            value.shape,
-            value.dtype
-        )
+        print(key, value.shape, value.dtype)
     else:
         print(key, type(value))
 
@@ -68,12 +53,12 @@ assert "labels" in batch
 
 assert batch["pixel_values"].numel() > 0
 
-# 验证 prompt 部分被 mask
+
 labels = batch["labels"]
 
 assert (labels == -100).any()
 
-# 验证 completion 部分存在训练标签
+
 assert (labels != -100).any()
 
 print("\n✅ Qwen2.5-VL multimodal collator test passed!")

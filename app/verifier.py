@@ -1,15 +1,17 @@
+"""Verifier 节点：对比动作前后截图，独立判定上一步动作是否达到预期。"""
+
 import logging
 import time
 
 from langchain_openai import ChatOpenAI
 
-from state import AgentState
+from screen_diff import ScreenDiffer
 from config import AgentConfig
-from schema import VerifierOutputSchema, FIRST_STEP_VERDICT
-from prompts import VERIFIER_SYSTEM_PROMPT, VERIFIER_USER_TEMPLATE
-from action_verifier import ActionVerifier
 from formatters import format_action, format_diff
-from llm_utils import image_block, dump_llm_input
+from llm_utils import dump_llm_input, image_block
+from prompts import VERIFIER_SYSTEM_PROMPT, VERIFIER_USER_TEMPLATE
+from schema import FIRST_STEP_VERDICT, VerifierOutputSchema
+from state import AgentState
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +28,7 @@ def _boundary_result(verdict, reason):
 
 
 def build_verifier_node(cfg: AgentConfig):
-
+    """构造验证节点，并初始化只负责结果判定的结构化输出模型。"""
     llm = ChatOpenAI(
         model=cfg.model_name,
         base_url=cfg.base_url,
@@ -36,10 +38,10 @@ def build_verifier_node(cfg: AgentConfig):
     )
     llm_with_structure = llm.with_structured_output(VerifierOutputSchema)
 
-    action_verifier = ActionVerifier()
+    screen_differ = ScreenDiffer()
 
     def verifier_node(state: AgentState) -> dict:
-
+        """判断上一步动作是否达到预期，并把验证结果写入历史。"""
         step = state.get("step") or 1
 
         logger.info("node=verifier step=%d", step)
@@ -51,8 +53,6 @@ def build_verifier_node(cfg: AgentConfig):
         old_screenshot = state.get("old_resized_screenshot")
         new_screenshot = state.get("resized_screenshot")
 
-        # 边界条件 1：第一次循环，还没有执行过任何动作，没有可验证对象。
-        # 直接跳过 VLLM 调用，由 Planner 走首次规划提示词。
         if step <= 1:
             reason = (
                 "第一次循环：尚未执行任何动作，没有上一步动作可供验证，"
@@ -70,7 +70,6 @@ def build_verifier_node(cfg: AgentConfig):
             )
             return _boundary_result(FIRST_STEP_VERDICT, reason)
 
-        # 边界条件 2：缺少上一步动作或动作执行前后的截图，无法进行前后对比。
         if not last_action or not old_screenshot or not new_screenshot:
             reason = (
                 "缺少上一步动作或动作执行前后的截图，无法进行前后对比，"
@@ -91,9 +90,8 @@ def build_verifier_node(cfg: AgentConfig):
             )
             return _boundary_result(None, reason)
 
-        # 1. 用 OpenCV 计算动作执行前后的全局/局部差分，作为 VLLM 的辅助证据。
         diff_start = time.time()
-        diff_result = action_verifier.verify(
+        diff_result = screen_differ.verify(
             old_screenshot=old_screenshot,
             new_screenshot=new_screenshot,
             elements=state.get("elements") or [],
@@ -110,7 +108,6 @@ def build_verifier_node(cfg: AgentConfig):
             time.time() - diff_start,
         )
 
-        # 2. 构造 Verifier 提示词：同时输入动作执行前后两张截图。
         resize_info = state.get("resize_info") or {}
         width = resize_info.get("resized_width")
         height = resize_info.get("resized_height")
@@ -151,7 +148,6 @@ def build_verifier_node(cfg: AgentConfig):
             dump_llm_input(llm_input),
         )
 
-        # 3. 独立调用 VLLM，只做动作验证。
         logger.info(
             "verifier llm call start | step=%d last_action=%s",
             step,
@@ -172,20 +168,20 @@ def build_verifier_node(cfg: AgentConfig):
             llm_output.model_dump_json(indent=2),
         )
 
-        # 4. 提取结构化输出。
         verdict = llm_output.last_action_verdict.value
         verification_reason = llm_output.verification_reason
         screen_state = llm_output.screen_state
 
-        # 5. 历史由 Verifier 写入：一条历史记录代表一个动作的完整执行结果。
         history = list(state.get("history") or [])
-        history.append({
-            "step": step - 1,
-            "action": last_action,
-            "action_verdict": verdict,
-            "verification_reason": verification_reason,
-            "screen_state": screen_state,
-        })
+        history.append(
+            {
+                "step": step - 1,
+                "action": last_action,
+                "action_verdict": verdict,
+                "verification_reason": verification_reason,
+                "screen_state": screen_state,
+            }
+        )
 
         logger.info(
             "verifier done | step=%d verdict=%s history_size=%d total_time=%.2fs",

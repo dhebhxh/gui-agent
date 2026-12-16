@@ -1,3 +1,5 @@
+"""读取 Trainer 的 trainer_state.json，打印摘要并导出 loss 曲线。"""
+
 import json
 import os
 import argparse
@@ -6,6 +8,7 @@ import matplotlib.pyplot as plt
 
 
 def load_trainer_state(path):
+    """读取并解析 trainer_state.json。"""
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
 
@@ -17,11 +20,17 @@ def summarize(state):
     print("=" * 60)
 
     keys = [
-        "global_step", "max_steps", "epoch",
-        "num_train_epochs", "train_batch_size",
-        "logging_steps", "save_steps",
-        "total_flos", "num_input_tokens_seen",
-        "best_model_checkpoint", "best_metric",
+        "global_step",
+        "max_steps",
+        "epoch",
+        "num_train_epochs",
+        "train_batch_size",
+        "logging_steps",
+        "save_steps",
+        "total_flos",
+        "num_input_tokens_seen",
+        "best_model_checkpoint",
+        "best_metric",
     ]
     for k in keys:
         if k in state:
@@ -30,7 +39,6 @@ def summarize(state):
     log_history = state.get("log_history", [])
     print(f"{'log_history 条数':24s}: {len(log_history)}")
 
-    # 检查点
     ckpts = [
         (e["step"], e.get("train_loss"))
         for e in log_history
@@ -53,6 +61,7 @@ def extract_loss(state):
 
 
 def export_csv(steps, losses, out_csv):
+    """把 step 和 loss 序列导出为 CSV 文件。"""
     with open(out_csv, "w", encoding="utf-8") as f:
         f.write("step,loss\n")
         for s, l in zip(steps, losses):
@@ -61,6 +70,7 @@ def export_csv(steps, losses, out_csv):
 
 
 def plot_loss(steps, losses, out_png, smooth_window=10):
+    """绘制原始 loss 和滑动平均曲线，并保存为 PNG。"""
     if not steps:
         print("没有 loss 数据，跳过绘图。")
         return
@@ -68,14 +78,15 @@ def plot_loss(steps, losses, out_png, smooth_window=10):
     plt.figure(figsize=(9, 5))
     plt.plot(steps, losses, alpha=0.3, label="raw loss")
 
-    # 滑动平均，让曲线更平滑，适合放报告
     if smooth_window > 1 and len(losses) >= smooth_window:
         smoothed = []
         for i in range(len(losses)):
             lo = max(0, i - smooth_window + 1)
-            window = losses[lo:i + 1]
+            window = losses[lo : i + 1]
             smoothed.append(sum(window) / len(window))
-        plt.plot(steps, smoothed, linewidth=2, label=f"smoothed (window={smooth_window})")
+        plt.plot(
+            steps, smoothed, linewidth=2, label=f"smoothed (window={smooth_window})"
+        )
 
     plt.xlabel("Step")
     plt.ylabel("Loss")
@@ -89,6 +100,7 @@ def plot_loss(steps, losses, out_png, smooth_window=10):
 
 
 def main():
+    """命令行入口：读取训练状态、输出摘要，并导出 CSV 和 loss 曲线。"""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--path",

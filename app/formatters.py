@@ -35,9 +35,7 @@ def format_action(action: dict) -> str:
     if action_type == "type_text":
         text = action.get("text")
         if text is not None:
-            return (
-                f"在坐标 ({action.get('x')}, {action.get('y')}) {desc}：{text!r}"
-            )
+            return f"在坐标 ({action.get('x')}, {action.get('y')}) {desc}：{text!r}"
 
     elif action_type == "hot_key":
         key = action.get("key")
@@ -77,7 +75,7 @@ def format_verdict(verdict) -> str:
 
 
 def format_diff(diff: Optional[dict]) -> str:
-    """把 ActionVerifier 计算的差分字典格式化成提示词/日志文本。"""
+    """把 ScreenDiffer 计算的差分字典格式化成提示词/日志文本。"""
     if not diff:
         return "无数据（动作不包含坐标，或截图缺失）"
 
@@ -87,10 +85,7 @@ def format_diff(diff: Optional[dict]) -> str:
     if changed_ratio is None or mean_diff is None:
         return "无数据（动作不包含坐标，或截图缺失）"
 
-    return (
-        f"变化像素占比={changed_ratio:.4f}，"
-        f"平均像素差={mean_diff:.2f}"
-    )
+    return f"变化像素占比={changed_ratio:.4f}，" f"平均像素差={mean_diff:.2f}"
 
 
 def format_window_info(window: Optional[dict]) -> str:
@@ -116,8 +111,7 @@ _SKILL_HEADER = (
 )
 
 _SKILL_FOOTER = (
-    "\n</skills>\n"
-    "如果本步动作参考了技能，请在 reasoning 开头写 [skill: 技能名]。"
+    "\n</skills>\n" "如果本步动作参考了技能，请在 reasoning 开头写 [skill: 技能名]。"
 )
 
 _SKILL_TRUNCATION = "\n……（技能正文已截断，请按已给部分执行）\n"
@@ -174,9 +168,7 @@ def format_elements(elements: list[dict], max_elements: Optional[int] = None) ->
     lines = []
     for i, element in enumerate(elements, start=1):
         if max_elements is not None and i > max_elements:
-            lines.append(
-                f"……（其余 {len(elements) - max_elements} 个元素已省略）"
-            )
+            lines.append(f"……（其余 {len(elements) - max_elements} 个元素已省略）")
             break
 
         bbox = element.get("bbox")
@@ -187,9 +179,7 @@ def format_elements(elements: list[dict], max_elements: Optional[int] = None) ->
         cx = round((x1 + x2) / 2)
         cy = round((y1 + y2) / 2)
 
-        lines.append(
-            f"{i}. {element.get('type', 'Unknown')} 中心点=({cx}, {cy})"
-        )
+        lines.append(f"{i}. {element.get('type', 'Unknown')} 中心点=({cx}, {cy})")
 
     return "\n".join(lines)
 

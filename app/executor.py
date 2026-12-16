@@ -1,17 +1,26 @@
-import time
-from state import AgentState
-import requests
+"""Executor 节点：把 Planner 输出的动作转换坐标后发送到目标机执行。"""
+
 import logging
+import time
+
+import requests
+
 from config import AgentConfig
+from state import AgentState
 
 logger = logging.getLogger(__name__)
 
+
 def _convert_action_coordinates(action: dict, resize_info: dict) -> dict:
+    """把模型在缩放后截图上的坐标还原为原始屏幕坐标。"""
     action = dict(action)
     coordinate_keys = (
-        "x", "y",
-        "start_x", "start_y",
-        "end_x", "end_y",
+        "x",
+        "y",
+        "start_x",
+        "start_y",
+        "end_x",
+        "end_y",
     )
 
     if not any(key in action for key in coordinate_keys):
@@ -33,16 +42,17 @@ def _convert_action_coordinates(action: dict, resize_info: dict) -> dict:
 
     return action
 
+
 def build_executor_node(cfg: AgentConfig):
+    """构造执行节点，闭包内固定目标机服务地址。"""
     local_server_url = cfg.local_server_url.rstrip("/")
-    
+
     def executor_node(state: AgentState) -> dict:
         logger.info("node executer | step=%d", state.get("step"))
-        
+
         original_action = dict(state.get("action") or {})
         action_type = original_action["type"]
 
-        # task finish
         if action_type == "finish":
             logger.info("executor | task finished")
             return {
@@ -51,15 +61,10 @@ def build_executor_node(cfg: AgentConfig):
 
         try:
             resize_info = state.get("resize_info")
-            action = _convert_action_coordinates(
-                original_action,
-                resize_info
-            )
+            action = _convert_action_coordinates(original_action, resize_info)
 
             logger.debug(
-                "coordinate conversion | origina%s executed=%s",
-                original_action,
-                action
+                "coordinate conversion | origina%s executed=%s", original_action, action
             )
 
         except Exception as e:
@@ -67,12 +72,13 @@ def build_executor_node(cfg: AgentConfig):
             return {
                 "finished": True,
             }
-        
-        # other action
+
         req_start = time.time()
         try:
             payload = {"action": action}
-            resp = requests.post(f"{local_server_url}/execute", json=payload, timeout=10)
+            resp = requests.post(
+                f"{local_server_url}/execute", json=payload, timeout=10
+            )
             resp.raise_for_status()
             response_data = resp.json()
             result = response_data.get("result", {})
@@ -80,7 +86,7 @@ def build_executor_node(cfg: AgentConfig):
                 "http request | POST /execute action=%s status=%d latency=%.3fs",
                 action_type,
                 resp.status_code,
-                time.time() - req_start
+                time.time() - req_start,
             )
         except requests.exceptions.HTTPError as e:
             logger.error(
@@ -96,15 +102,15 @@ def build_executor_node(cfg: AgentConfig):
         except Exception as e:
             logger.exception(
                 "http request failed | POST /execute action=%s latency=%.3fs",
-                action_type, time.time() - req_start,
+                action_type,
+                time.time() - req_start,
             )
             return {
                 "finished": True,
             }
 
-        time.sleep(2) # wait for the screen to update after the action is performed
+        time.sleep(2)
 
-        # if screenshot
         if action_type == "screenshot":
             safe_result = {"type": "image", "data": "<image>"}
         else:
@@ -114,14 +120,13 @@ def build_executor_node(cfg: AgentConfig):
             "step": state.get("step", 0),
             "action": original_action,
             "executed_action": action,
-            "execution_result": safe_result
+            "execution_result": safe_result,
         }
 
         logger.debug("executor done")
-        
+
         return {
             "step": state.get("step") + 1,
         }
 
     return executor_node
-        
