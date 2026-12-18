@@ -1,7 +1,18 @@
-"""使用 QLoRA 对 Qwen2.5-VL 进行 Mind2Web SFT 微调。"""
+"""使用 QLoRA 对 Qwen2.5-VL 进行 SFT 微调。
+
+训练数据来自 ``data/config.py`` 中所有已配置的数据集输出目录，
+会合并三个数据集的所有 ``part_*`` 分片。
+"""
 
 import os
+import sys
+from pathlib import Path
+
 import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from data.config import MODEL_PATH, TRAIN_DATASET_DIRS, TRAIN_OUTPUT_DIR
 
 if not hasattr(torch.compiler, "is_compiling"):
     torch.compiler.is_compiling = lambda: False
@@ -14,20 +25,20 @@ from transformers import AutoProcessor, AutoModelForImageTextToText, BitsAndByte
 from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
 from trl import SFTTrainer, SFTConfig
 
-MODEL_PATH = "/root/autodl-tmp/Qwen2.5-VL-7B-Instruct-clean"
-DATASET_DIR = "/root/autodl-tmp/mind2web_sft"
-OUTPUT_DIR = "/root/autodl-tmp/mind2web_qwen25vl_sft-clean"
+OUTPUT_DIR = TRAIN_OUTPUT_DIR
 
 
-part_dirs = sorted(
-    [
-        os.path.join(DATASET_DIR, name)
-        for name in os.listdir(DATASET_DIR)
-        if name.startswith("part_") and os.path.isdir(os.path.join(DATASET_DIR, name))
-    ]
-)
+datasets_list = []
+for dataset_dir in TRAIN_DATASET_DIRS:
+    for part_dir in sorted(Path(dataset_dir).glob("part_*")):
+        if part_dir.is_dir():
+            datasets_list.append(load_from_disk(str(part_dir)))
 
-datasets_list = [load_from_disk(path) for path in part_dirs]
+if not datasets_list:
+    raise FileNotFoundError(
+        "没有找到任何 part_* 数据集，请先运行 clean_*.py 清洗数据。"
+    )
+
 train_dataset = concatenate_datasets(datasets_list)
 
 print(train_dataset)

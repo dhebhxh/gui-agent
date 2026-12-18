@@ -1,14 +1,28 @@
-"""清洗 ScreenAgent 原始 JSON 和图片，转换成统一的样本列表。"""
+"""清洗 ScreenAgent 原始 JSON 和图片，转换成新版 SFT 数据集。
 
-import os
+数据集路径由 ``data/config.py`` 管理，提示词来自 ``app/prompts.py``。
+"""
+
+import sys
 import json
-import pickle
 from pathlib import Path
 from typing import List, Optional
-from io import BytesIO
-from PIL import Image
 
-from common import UnifiedSample
+from PIL import Image, ImageFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from data.common import build_sft_sample, save_dataset
+from data.config import (
+    SCREENAGENT_OUT_DIR,
+    SCREENAGENT_RAW_DIR,
+    SCREENAGENT_SPLIT,
+)
+
+
+ImageFile.LOAD_TRUNCATED_IMAGES = True
+
+SAVE_DIR_NAME = "part_screenagent"
 
 
 def _first_present(d: dict, keys, default=None):
@@ -37,68 +51,99 @@ def _resolve_image_path(session_dir: Path, img_name: str) -> Optional[Path]:
     return None
 
 
+def _get_position(raw_act: dict) -> Optional[tuple[int, int]]:
+    """读取 ScreenAgent 的 mouse_position（width/height 实际存放 x/y）。"""
+    pos = raw_act.get("mouse_position")
+    if not isinstance(pos, dict):
+        return None
+    if "width" not in pos or "height" not in pos:
+        return None
+    try:
+        return int(pos["width"]), int(pos["height"])
+    except (TypeError, ValueError):
+        return None
+
+
 def _extract_and_map_screenagent(raw_act: dict):
-    """把 ScreenAgent 的动作字典转换成统一动作格式。"""
-    if not raw_act:
+    """把 ScreenAgent 的动作字典转换成新版动作字典，无法转换时返回 None。"""
+    if not isinstance(raw_act, dict):
         return None
 
     action_type = raw_act.get("action_type", "")
 
-    if action_type not in ("MouseAction", "KeyboardAction"):
-        return None
+    if action_type == "MouseAction":
+        mouse_type = str(raw_act.get("mouse_action_type", "")).lower()
+        position = _get_position(raw_act)
+        if position is None:
+            return None
+        x, y = position
 
-    if action_type == "MouseAction" and raw_act.get("mouse_action_type") == "click":
-        pos = raw_act.get("mouse_position", {})
-        x = int(pos.get("width", 0))
-        y = int(pos.get("height", 0))
-        return {
-            "thought": "Click on the target coordinate.",
-            "type": "left_click",
-            "x": x,
-            "y": y,
-        }
+        if mouse_type == "click":
+            mouse_button = str(raw_act.get("mouse_button", "left")).lower()
+            if mouse_button == "right":
+                return {"type": "right_single_click", "x": x, "y": y}
+            return {"type": "left_single_click", "x": x, "y": y}
+
+        if mouse_type in ("double_click", "doubleclick", "double click"):
+            return {"type": "left_double_click", "x": x, "y": y}
+
+        if mouse_type in ("right_click", "rightclick"):
+            return {"type": "right_single_click", "x": x, "y": y}
+
+        if mouse_type in ("scroll_up", "scroll_down"):
+            return {
+                "type": "scroll",
+                "x": x,
+                "y": y,
+                "direction": "up" if mouse_type == "scroll_up" else "down",
+                "amount": 1,
+            }
+
+        return None
 
     if action_type == "KeyboardAction":
         kb_type = raw_act.get("keyboard_action_type")
 
         if kb_type == "text":
             text = raw_act.get("keyboard_text", "")
-            return {
-                "thought": f"Type the text '{text}' into the focused area.",
-                "type": "type_text",
-                "x": 0,
-                "y": 0,
-                "text": text,
-            }
+            text = "" if text is None else str(text)
+            if not text:
+                return None
+            return {"type": "type_text", "x": 0, "y": 0, "text": text}
 
-        elif kb_type == "press":
+        if kb_type == "press":
             raw_key = raw_act.get("keyboard_key", "")
-
             if isinstance(raw_key, list):
-
-                key = "+".join([str(k).lower() for k in raw_key])
+                key = [str(k).lower() for k in raw_key]
+                if not key or any(not k for k in key):
+                    return None
             else:
-
                 key = str(raw_key).lower()
-
-            return {
-                "thought": f"Press the '{key}' key.",
-                "type": "key_press",
-                "x": 0,
-                "y": 0,
-                "key": key,
-            }
+                if not key:
+                    return None
+            return {"type": "hot_key", "key": key}
 
     return None
 
 
 def clean_screenagent_all(
-    data_dir: str = "screenagent_raw", split: str = "train"
-) -> List[UnifiedSample]:
-    """遍历所有 Session，提取有效动作和图片，返回统一格式样本列表。"""
+    data_dir: Path | str | None = None,
+    split: str | None = None,
+    out_dir: Path | str | None = None,
+) -> List[dict]:
+    """遍历所有 Session，提取有效动作和图片，返回并保存新版 SFT 样本列表。"""
+    data_dir = Path(data_dir or SCREENAGENT_RAW_DIR)
+    split = split or SCREENAGENT_SPLIT
+    out_dir = Path(out_dir or SCREENAGENT_OUT_DIR)
+    save_path = out_dir / SAVE_DIR_NAME
+
+    if save_path.exists():
+        print(f"⏭️ {save_path} 已经存在，跳过。")
+        return []
+
     print("开始处理数据集: ScreenAgent (全量遍历)")
 
-    root = Path(data_dir) / split
+    root = data_dir / split
     if not root.exists():
         print(f"错误: 找不到目录 {root}")
         return []
@@ -117,8 +162,6 @@ def clean_screenagent_all(
     session_dirs = [d for d in sorted(root.iterdir()) if d.is_dir()]
     stats["total_sessions"] = len(session_dirs)
     print(f"共发现 {stats['total_sessions']} 个 Session 文件夹，开始逐个扫描...")
-
-    task_step_counters = {}
 
     for session_idx, session_dir in enumerate(session_dirs):
         json_files = sorted(session_dir.glob("*.json"))
@@ -148,8 +191,9 @@ def clean_screenagent_all(
                 continue
 
             try:
-                img_bytes = img_path.read_bytes()
-                Image.open(BytesIO(img_bytes)).verify()
+                with Image.open(img_path) as img:
+                    img.load()
+                    image = img.convert("RGB")
             except Exception:
                 stats["fail_missing_img"] += 1
                 continue
@@ -169,17 +213,12 @@ def clean_screenagent_all(
                     continue
 
                 try:
-                    step = task_step_counters.get(goal_id, 0)
-                    task_step_counters[goal_id] = step + 1
-
-                    sample = UnifiedSample(
-                        goal_id=goal_id,
-                        goal_desc=goal_instruction,
-                        image_bytes=img_bytes,
-                        step=step,
+                    sample = build_sft_sample(
+                        goal=str(goal_instruction),
+                        image=image,
                         action=mapped_action,
+                        goal_id=goal_id,
                         source="screenagent_local",
-                        metadata={"json_file": jf.name, "image_path": str(img_path)},
                     )
                     unified_samples.append(sample)
                     stats["success"] += 1
@@ -211,15 +250,19 @@ def clean_screenagent_all(
     print(f"  - 处理异常      : {stats['fail_other']}")
     print("-" * 40)
 
+    if unified_samples:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ds = save_dataset(unified_samples, save_path)
+        stats_path = out_dir / f"{SAVE_DIR_NAME}_stats.json"
+        with open(stats_path, "w", encoding="utf-8") as f:
+            json.dump(stats, f, ensure_ascii=False, indent=2)
+        print(f"✅ 全量数据已保存至: {save_path}")
+        del ds
+    else:
+        print("警告: 未提取到任何样本，跳过保存。")
+
     return unified_samples
 
 
 if __name__ == "__main__":
-    samples = clean_screenagent_all(data_dir="screenagent_raw", split="train")
-
-    if samples:
-        with open("screenagent_full.pkl", "wb") as f:
-            pickle.dump(samples, f, protocol=pickle.HIGHEST_PROTOCOL)
-        print("全量数据已保存至: screenagent_full.pkl")
-    else:
-        print("警告: 未提取到任何样本，跳过保存。")
+    clean_screenagent_all()

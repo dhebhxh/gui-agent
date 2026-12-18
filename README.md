@@ -413,9 +413,11 @@ python skill_registry.py --match "结束 WPS Office 进程" --window "任务管�
 
 ## 八、模型微调
 
-本项目在 Mind2Web 数据集上对 Qwen2.5-VL-7B-Instruct 进行 LoRA SFT 微调。清洗数据时会把 Mind2Web 的操作、截图和目标坐标转换成 SFT 样本，并修正了一个关键问题：使用 Qwen 的 `smart_resize` 缩放图片后，需要同步缩放对应的坐标标注，否则模型看到的图片尺寸和训练标签的坐标系会不一致。
+本项目对 Qwen2.5-VL-7B-Instruct 进行 LoRA SFT 微调，数据清洗覆盖 Mind2Web、ScreenAgent 和 WebArena 三个数据集。清洗时会把操作、截图和目标坐标转换成统一的新版 SFT 样本，并修正了一个关键问题：使用 Qwen 的 `smart_resize` 缩放图片后，需要同步缩放对应的坐标标注，否则模型看到的图片尺寸和训练标签的坐标系会不一致。
 
-微调相关的数据准备、SFT 数据格式、LoRA 训练、适配器部署和对比实验的操作步骤统一放在 `data/README.md` 中。相关代码入口包括 [clean_mind2web.py](data/clean_mind2web.py)、[sft_prompts.py](data/sft_prompts.py) 和 [train.py](data/train.py)。
+微调相关的数据准备、SFT 数据格式、LoRA 训练、适配器部署和对比实验的操作步骤统一放在 `data/README.md` 中。仓库不包含原始数据集和基座模型权重，复现者需要自行下载 Qwen2.5-VL-7B-Instruct 以及 Mind2Web、ScreenAgent、WebArena-Verified 原始数据，并确保下载路径与 [data/config.py](data/config.py) 中的配置一致；具体来源、目录要求和下载命令见 [data/README.md](data/README.md) 的“开始前”一节。
+
+数据入口包括 [clean_mind2web.py](data/clean_mind2web.py)、[clean_screenagent.py](data/clean_screenagent.py)、[clean_webarena.py](data/clean_webarena.py) 和 [common.py](data/common.py)，数据集路径集中在 [data/config.py](data/config.py)，新版提示词直接复用 [app/prompts.py](app/prompts.py)。训练入口为 [train.py](data/train.py)。
 
 ## 九、评测与结果
 

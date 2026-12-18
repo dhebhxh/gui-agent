@@ -1,38 +1,30 @@
-"""将 Mind2Web 的原始 Parquet 分片清洗为 Qwen2.5-VL SFT 数据集。
+"""将 Mind2Web 的原始 Parquet 分片清洗为新版 SFT 数据集。
 
 流程包括读取截图、解析操作和坐标、按 Qwen 的 smart_resize 规则缩放图片
 并同步调整坐标，最后把 prompt/completion 样本保存为 Hugging Face Dataset。
+提示词来自 ``app/prompts.py``，数据集路径来自 ``data/config.py``。
 """
 
 import os
 import sys
 import json
-import glob
 import argparse
 from io import BytesIO
+from pathlib import Path
 
 import pyarrow.parquet as pq
 from PIL import Image, ImageFile
 
-from datasets import Dataset, Features, Value, Image as HFImage, List
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from data.sft_prompts import PLANNER_USER_TEMPLATE, SYSTEM_PROMPT
-from qwen_vl_utils.vision_process import smart_resize
+from data.common import build_sft_sample, save_dataset
+from data.config import MIND2WEB_OUT_DIR, MIND2WEB_RAW_DIR
 
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 Image.MAX_IMAGE_PIXELS = None
 
-PARQUET_DIR = "/root/autodl-tmp/mind2web_raw/data"
-OUT_DIR = "/root/autodl-tmp/mind2web_sft"
-
 BATCH_SIZE = 32
-
-FACTOR = 28
-MIN_PIXELS = 256 * 28 * 28
-MAX_PIXELS = 1280 * 28 * 28
 
 NEEDED_COLS = [
     "screenshot",
@@ -41,29 +33,6 @@ NEEDED_COLS = [
     "annotation_id",
     "confirmed_task",
 ]
-
-
-CONTENT_FEATURE = List(
-    {
-        "type": Value("string"),
-        "text": Value("string"),
-    }
-)
-
-MESSAGE_FEATURE = {
-    "role": Value("string"),
-    "content": CONTENT_FEATURE,
-}
-
-DATASET_FEATURES = Features(
-    {
-        "prompt": List(MESSAGE_FEATURE),
-        "completion": List(MESSAGE_FEATURE),
-        "images": List(HFImage()),
-        "goal_id": Value("string"),
-        "source": Value("string"),
-    }
-)
 
 
 def parse_json(value):
@@ -100,10 +69,10 @@ def get_screenshot(row):
 
 
 def parse_action(row):
-    """
-    将 Mind2Web operation 转换为模型动作。
-    支持:
-        CLICK -> left_click
+    """将 Mind2Web operation 转换为新版动作字典。
+
+    支持：
+        CLICK -> left_single_click
         TYPE  -> type_text
     SELECT 暂时跳过。
     """
@@ -116,26 +85,18 @@ def parse_action(row):
         return None
 
     if op == "CLICK":
-        action = {"type": "left_click"}
-    elif op == "TYPE":
+        return {"type": "left_single_click"}
+    if op == "TYPE":
+        text = "" if value is None else str(value)
+        if not text:
+            return None
+        return {"type": "type_text", "text": text}
 
-        if value is None:
-            value = ""
-
-        action = {"type": "type_text", "text": str(value)}
-    else:
-        return None
-
-    return action
+    return None
 
 
 def parse_original_target_center(row, image):
-    """
-    优先使用 original_target。
-    如果没有，则使用 top_level_target。
-
-    返回目标框中心坐标。
-    """
+    """优先使用 original_target，其次使用 top_level_target，返回目标框中心坐标。"""
 
     candidates = row.get("pos_candidates")
 
@@ -184,35 +145,6 @@ def parse_original_target_center(row, image):
         return None
 
 
-def resize_image_and_coords(image, x, y):
-    """按 Qwen 的缩放规则调整图片，并把目标坐标同步缩放到新尺寸。"""
-    orig_h, orig_w = image.height, image.width
-
-    new_h, new_w = smart_resize(
-        orig_h,
-        orig_w,
-        factor=FACTOR,
-        min_pixels=MIN_PIXELS,
-        max_pixels=MAX_PIXELS,
-    )
-
-    scale_x = new_w / orig_w
-    scale_y = new_h / orig_h
-
-    x_scaled = int(round(x * scale_x))
-    y_scaled = int(round(y * scale_y))
-
-    if not (0 <= x_scaled < new_w and 0 <= y_scaled < new_h):
-        return None
-
-    if (new_w, new_h) != (orig_w, orig_h):
-        scaled_image = image.resize((new_w, new_h), Image.BICUBIC)
-    else:
-        scaled_image = image
-
-    return scaled_image, x_scaled, y_scaled
-
-
 def build_sample(row):
     """把一条 Mind2Web 记录转换成含图片、prompt 和 completion 的训练样本。"""
 
@@ -231,48 +163,19 @@ def build_sample(row):
     if center is None:
         return None
     x, y = center
-
-    resized = resize_image_and_coords(image, x, y)
-    if resized is None:
-        return None
-    scaled_image, x_scaled, y_scaled = resized
-    action["x"], action["y"] = x_scaled, y_scaled
+    action["x"], action["y"] = x, y
 
     goal = row.get("confirmed_task")
     if not goal:
         return None
 
-    user_text = PLANNER_USER_TEMPLATE.format(
-        goal=str(goal),
-        thought_history=(
-            "1. This is the first step. Start by examining the current screen."
-        ),
+    return build_sft_sample(
+        goal=goal,
+        image=image,
+        action=action,
+        goal_id=str(row["annotation_id"]),
+        source="multimodal-mind2web",
     )
-
-    completion_text = json.dumps({"thought": "", "action": action}, ensure_ascii=False)
-
-    prompt = [
-        {"role": "system", "content": [{"type": "text", "text": SYSTEM_PROMPT}]},
-        {
-            "role": "user",
-            "content": [
-                {"type": "text", "text": user_text},
-                {"type": "image", "text": None},
-            ],
-        },
-    ]
-
-    completion = [
-        {"role": "assistant", "content": [{"type": "text", "text": completion_text}]}
-    ]
-
-    return {
-        "prompt": prompt,
-        "completion": completion,
-        "images": [scaled_image],
-        "goal_id": str(row["annotation_id"]),
-        "source": "multimodal-mind2web",
-    }
 
 
 def process_single_file(target_file, out_dir):
@@ -286,7 +189,6 @@ def process_single_file(target_file, out_dir):
     save_path = os.path.join(out_dir, f"part_{part_name}")
 
     if os.path.exists(save_path):
-
         print(f"⏭️ {save_path} 已经存在，跳过。")
         return
 
@@ -347,18 +249,14 @@ def process_single_file(target_file, out_dir):
 
     print(f"💾 正在保存 {len(part_rows)} 条样本...")
 
-    ds = Dataset.from_list(part_rows, features=DATASET_FEATURES)
-
-    ds.save_to_disk(save_path)
+    ds = save_dataset(part_rows, save_path)
 
     stats_path = os.path.join(out_dir, f"part_{part_name}_stats.json")
 
     with open(stats_path, "w", encoding="utf-8") as f:
-
         json.dump(stats, f, ensure_ascii=False, indent=2)
 
     print(f"✅ 保存成功: {save_path}")
-
     print(f"统计: {json.dumps(stats, ensure_ascii=False)}")
 
     del ds
@@ -373,18 +271,18 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    all_files = sorted(glob.glob(os.path.join(PARQUET_DIR, "train-*.parquet")))
+    all_files = sorted(MIND2WEB_RAW_DIR.glob("train-*.parquet"))
 
     if not all_files:
 
-        raise RuntimeError(f"没有找到 Parquet 文件: {PARQUET_DIR}")
+        raise RuntimeError(f"没有找到 Parquet 文件: {MIND2WEB_RAW_DIR}")
 
     if 0 <= args.index < len(all_files):
 
         target_file = all_files[args.index]
 
-        process_single_file(target_file, OUT_DIR)
+        process_single_file(str(target_file), str(MIND2WEB_OUT_DIR))
 
     else:
 
-        print(f"错误: index 必须在 0 到 " f"{len(all_files)-1} 之间")
+        print(f"错误: index 必须在 0 到 {len(all_files) - 1} 之间")

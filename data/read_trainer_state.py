@@ -2,9 +2,15 @@
 
 import json
 import os
+import sys
 import argparse
+from pathlib import Path
 
 import matplotlib.pyplot as plt
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from data.config import REPORT_DIR, TRAIN_OUTPUT_DIR
 
 
 def load_trainer_state(path):
@@ -99,22 +105,34 @@ def plot_loss(steps, losses, out_png, smooth_window=10):
     print(f"已保存 loss 曲线: {out_png}")
 
 
+def _find_trainer_state() -> Path:
+    """在训练输出目录下查找最近的 trainer_state.json。"""
+    candidates = list(TRAIN_OUTPUT_DIR.glob("**/trainer_state.json"))
+    if not candidates:
+        raise FileNotFoundError(
+            f"在 {TRAIN_OUTPUT_DIR} 下没有找到 trainer_state.json，"
+            "请通过 --path 指定训练状态文件。"
+        )
+    return max(candidates, key=lambda path: path.stat().st_mtime)
+
+
 def main():
     """命令行入口：读取训练状态、输出摘要，并导出 CSV 和 loss 曲线。"""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--path",
-        default="/root/autodl-tmp/mind2web_qwen25vl_sft/checkpoint-876/trainer_state.json",
-        help="trainer_state.json 的路径",
+        default=None,
+        help="trainer_state.json 的路径；未指定时在 TRAIN_OUTPUT_DIR 下自动查找",
     )
-    parser.add_argument("--out_dir", default=".", help="输出目录")
+    parser.add_argument("--out_dir", default=str(REPORT_DIR), help="输出目录")
     parser.add_argument("--smooth", type=int, default=10, help="滑动平均窗口")
     args = parser.parse_args()
 
-    if not os.path.exists(args.path):
-        raise FileNotFoundError(f"找不到文件: {args.path}")
+    state_path = Path(args.path) if args.path else _find_trainer_state()
+    if not state_path.exists():
+        raise FileNotFoundError(f"找不到文件: {state_path}")
 
-    state = load_trainer_state(args.path)
+    state = load_trainer_state(str(state_path))
     summarize(state)
 
     steps, losses = extract_loss(state)
