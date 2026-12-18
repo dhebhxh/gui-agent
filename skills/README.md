@@ -117,4 +117,4 @@ python skill_registry.py --match "结束 WPS Office 进程" --window "任务管�
 - 新增 / 修改技能后，下一步会自动生效（热加载）；
 - 设置环境变量 `SKILLS_ENABLED=0` 可关闭技能注入，用于基线对比。
 
-更完整的设计说明见 [`documents/Skill技能库模块设计方案.md`](../documents/Skill技能库模块设计方案.md)。
+更完整的设计说明见 [`documents/Skill技能库-设计方案.md`](../documents/Skill技能库-设计方案.md)。

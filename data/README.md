@@ -26,7 +26,7 @@
 1. **准备**：安装依赖，下载基座模型和三个原始数据集，并按 `config.py` 的配置放置。
 2. **清洗**：运行 `clean_*.py` 或 `clean_and_train.sh`，生成统一格式的 `part_*` 数据集。
 3. **查看**：用 `view_sample_*.py` 抽查清洗后的样本。
-4. **训练与报告**：运行 `train.py` 训练，再用 `read_trainer_state.py` 导出 loss 曲线和摘要。
+4. **训练与报告**：运行 `train.py` 训练，再用 `read_trainer_state.py` 导出 loss 曲线和摘要。训练产物是 LoRA 适配器，推理时从基座模型切换到微调模型的方式见根目录 [README.md](../README.md) 第八章 8.1。
 
 ## 一、准备数据集与模型
 
@@ -82,6 +82,8 @@ pip install peft trl accelerate bitsandbytes qwen-vl-utils matplotlib
 | Mind2Web 原始数据 | Hugging Face `osunlp/Multimodal-Mind2Web` 的训练集（`train` split）Parquet 分片 | `MIND2WEB_RAW_DIR` | `/root/autodl-tmp/mind2web_raw/data/train-*.parquet` |
 | ScreenAgent 原始数据 | [niuzaisheng/ScreenAgent](https://github.com/niuzaisheng/ScreenAgent) 仓库的 `data/ScreenAgent/` | `SCREENAGENT_RAW_DIR`、`SCREENAGENT_SPLIT` | `/root/autodl-tmp/screenagent_raw/train/<session>/...` |
 | WebArena-Verified 原始数据 | Hugging Face `AmineHA/WebArena-Verified` 的 `full` split Parquet | `WEBARENA_RAW_DIR` | `/root/autodl-tmp/webarena_raw/*.parquet` |
+
+> WebArena-Verified 在下文和清洗脚本中也简称 WebArena。
 
 目录要求：
 
@@ -178,6 +180,9 @@ completion 对齐 [app/schema.py](../app/schema.py) 的 `PlannerOutputSchema`：
 如有后续标注，可在 `build_sft_sample` 调用处回填。
 
 图片按 Qwen 的 `smart_resize` 规则缩放，动作坐标会同步换算到缩放后的图片坐标系。
+推理端使用微调模型时，也应让 [app/config.py](../app/config.py) 的 `resampling_algorithm`
+走同一套 `smart_resize` 链路（如设为 `bicubic`），具体见根目录 [README.md](../README.md)
+第八章 8.1。
 
 ### 2.4 查看清洗后的样本
 
@@ -206,6 +211,14 @@ python read_trainer_state.py --out_dir /path/to/report --smooth 20
 并把 `loss_curve.csv` 和 `loss_curve.png` 写到 `REPORT_DIR`（默认 `data/report`）。
 可用 `--path` 指定状态文件、`--out_dir` 指定输出目录、`--smooth` 调整 loss 滑动平均窗口
 （默认 10）。
+
+### 3.1 训练产物与推理模型切换
+
+`train.py` 的最终产物保存在 `TRAIN_OUTPUT_DIR`（默认 `/root/autodl-tmp/qwen25vl_sft`），
+其中核心文件是 LoRA 适配器 `adapter_model.safetensors` 和 `adapter_config.json`，不是可
+直接用 `vllm serve` 加载的完整基座权重。训练完成后，将推理模型从基座模型替换为微调模型的
+具体命令（先合并适配器再用 vLLM 启动，或由 vLLM 以 LoRA 方式加载，以及修改
+`app/config.py` 中 `model_name` 的步骤）见根目录 [README.md](../README.md) 第八章 8.1。
 
 ## 四、已知限制
 

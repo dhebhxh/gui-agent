@@ -15,7 +15,7 @@
 
 **技术栈**：Qwen2.5-VL-7B-Instruct、LangGraph、vLLM、FastAPI、PyAutoGUI、mss、ScreenParser（YOLO）、Pydantic。
 
-**项目状态**：当前仓库包含可运行的双机 Agent 原型、技能库、20 个任务的评测资料，以及 Mind2Web LoRA SFT 微调实验代码。当前主流程的界面元素检测使用 ScreenParser YOLO。
+**项目状态**：当前仓库包含可运行的双机 Agent 原型、技能库、20 个任务的评测资料，以及基于 Mind2Web、ScreenAgent、WebArena-Verified 的 QLoRA SFT 微调代码。当前主流程的界面元素检测使用 ScreenParser YOLO。
 
 > Agent 会真实移动鼠标、点击和输入文字，建议在测试环境或空桌面上运行，并提前保存重要文件。
 
@@ -29,7 +29,7 @@
 - 坐标换算：Planner 使用缩放后截图上的坐标，Executor 执行前按 `scale_x`、`scale_y` 还原到原始屏幕坐标。
 - 双机部署：目标机负责截图和真实动作执行，推理机负责 Agent 循环和模型服务。
 - 运行可观测：保存日志、原始截图、缩放截图、元素标注图和每一步的验证历史，并支持启动前自动清理旧产物。
-- 模型微调与评测：包含 Mind2Web 数据清洗、LoRA SFT 实验和 20 个桌面/Office/网页任务评测资料。
+- 模型微调与评测：包含 Mind2Web、ScreenAgent、WebArena-Verified 数据清洗、QLoRA SFT 实验和 20 个桌面/Office/网页任务评测资料。
 
 ## 三、整体架构
 
@@ -127,7 +127,6 @@ gui-agent/
 ├── skills/                       # 可热更新的 SKILL.md 技能库
 ├── data/                         # 数据清洗、样本查看和微调代码
 ├── documents/                    # 调研报告、模块报告、测试报告和周报
-├── references/                   # 论文和调研资料
 ├── video/                        # 演示视频
 ├── requirements.txt
 ├── 开发环境配置文档.md
@@ -172,7 +171,7 @@ pip install -r requirements.txt
 
 说明：
 
-- 微调所需的 `peft`、`trl`、`accelerate`、`bitsandbytes` 等依赖及操作见 `data/README.md`。
+- 清洗、查看和训练所需的 `peft`、`trl`、`accelerate`、`bitsandbytes`、`qwen-vl-utils`、`matplotlib` 等依赖及操作见 [data/README.md](data/README.md) 的“安装依赖”一节。
 
 ### 5.3 配置模型与服务地址
 
@@ -231,7 +230,7 @@ vllm serve /path/to/Qwen2.5-VL-7B-Instruct \
 
 请将 `/path/to/Qwen2.5-VL-7B-Instruct` 替换为实际模型路径，并确保 `--served-model-name` 与 `app/config.py` 中的 `model_name` 一致。
 
-如需使用微调后的 LoRA 适配器，数据准备、训练和适配器加载方式见 `data/README.md`。
+如需将推理模型从基座模型替换为微调后的模型，见第八章 8.1 节；数据准备、清洗和训练流程见 [data/README.md](data/README.md)。
 
 ### 5.6 启动 Agent
 
@@ -332,7 +331,7 @@ $env:SKILLS_ENABLED = "0"
 - 新候选分数必须比当前技能高至少 3 分才会切换；
 - 技能文件变化后自动重新加载，无需重启 Agent。
 
-技能的编写格式和触发规则见 [skills/README.md](skills/README.md)，完整设计见 [Skill技能库模块设计方案.md](<documents/Skill技能库模块设计方案.md>)。
+技能的编写格式和触发规则见 [skills/README.md](skills/README.md)，完整设计见 [Skill技能库-设计方案.md](documents/Skill技能库-设计方案.md)。
 
 ### 6.4 Planner
 
@@ -413,11 +412,91 @@ python skill_registry.py --match "结束 WPS Office 进程" --window "任务管�
 
 ## 八、模型微调
 
-本项目对 Qwen2.5-VL-7B-Instruct 进行 LoRA SFT 微调，数据清洗覆盖 Mind2Web、ScreenAgent 和 WebArena 三个数据集。清洗时会把操作、截图和目标坐标转换成统一的新版 SFT 样本，并修正了一个关键问题：使用 Qwen 的 `smart_resize` 缩放图片后，需要同步缩放对应的坐标标注，否则模型看到的图片尺寸和训练标签的坐标系会不一致。
+本项目对 Qwen2.5-VL-7B-Instruct 进行 QLoRA SFT 微调，数据清洗覆盖 Mind2Web、ScreenAgent 和 WebArena-Verified 三个数据集。清洗时会把操作、截图和目标坐标转换成统一的新版 SFT 样本，并按 Qwen 的 `smart_resize` 规则同步缩放图片与动作坐标，保证模型看到的图像尺寸与训练标签的坐标系一致。
 
-微调相关的数据准备、SFT 数据格式、LoRA 训练、适配器部署和对比实验的操作步骤统一放在 `data/README.md` 中。仓库不包含原始数据集和基座模型权重，复现者需要自行下载 Qwen2.5-VL-7B-Instruct 以及 Mind2Web、ScreenAgent、WebArena-Verified 原始数据，并确保下载路径与 [data/config.py](data/config.py) 中的配置一致；具体来源、目录要求和下载命令见 [data/README.md](data/README.md) 的“开始前”一节。
+模型微调按“准备数据 → 清洗数据 → 查看样本 → 训练与报告”的流程组织，数据准备、清洗、查看和训练的完整步骤统一放在 [data/README.md](data/README.md) 中：依赖安装、原始数据和模型权重下载见“一、准备数据集与模型”，清洗与样本查看见“二、清洗数据”，训练与报告见“三、训练与报告”。仓库不包含原始数据集和原始模型权重，复现者需要自行下载 Qwen2.5-VL-7B-Instruct 以及 Mind2Web、ScreenAgent、WebArena-Verified 原始数据，并确保下载路径与 [data/config.py](data/config.py) 中的配置一致。
 
 数据入口包括 [clean_mind2web.py](data/clean_mind2web.py)、[clean_screenagent.py](data/clean_screenagent.py)、[clean_webarena.py](data/clean_webarena.py) 和 [common.py](data/common.py)，数据集路径集中在 [data/config.py](data/config.py)，新版提示词直接复用 [app/prompts.py](app/prompts.py)。训练入口为 [train.py](data/train.py)。
+
+### 8.1 使用微调后的推理模型
+
+`train.py` 的最终产物保存在 [data/config.py](data/config.py) 的 `TRAIN_OUTPUT_DIR`（默认 `/root/autodl-tmp/qwen25vl_sft`），内容是 LoRA 适配器（核心文件为 `adapter_model.safetensors` 和 `adapter_config.json`），不能直接作为 `vllm serve` 的模型目录。使用微调模型有两种方式。
+
+**方式一：先把 LoRA 适配器合并进基座模型（推荐）**
+
+```bash
+python - <<'PY'
+import torch
+from peft import PeftModel
+from transformers import AutoModelForImageTextToText, AutoProcessor
+
+base_dir = "/root/autodl-tmp/Qwen2.5-VL-7B-Instruct"
+adapter_dir = "/root/autodl-tmp/qwen25vl_sft"
+merged_dir = "/root/autodl-tmp/Qwen2.5-VL-7B-Instruct-sft"
+
+model = AutoModelForImageTextToText.from_pretrained(
+    base_dir,
+    torch_dtype=torch.bfloat16,
+    device_map="auto",
+)
+model = PeftModel.from_pretrained(model, adapter_dir)
+model = model.merge_and_unload()
+model.save_pretrained(merged_dir, safe_serialization=True)
+AutoProcessor.from_pretrained(base_dir).save_pretrained(merged_dir)
+PY
+```
+
+然后像 5.5 节启动基座模型一样启动合并后的模型，只替换模型目录和 `--served-model-name`：
+
+```bash
+vllm serve /root/autodl-tmp/Qwen2.5-VL-7B-Instruct-sft \
+    --served-model-name qwen25vl-sft \
+    --trust-remote-code \
+    --host 0.0.0.0 \
+    --port 8000 \
+    --dtype bfloat16 \
+    --gpu-memory-utilization 0.90 \
+    --max-model-len 8192 \
+    --max-num-seqs 2
+```
+
+**方式二：由 vLLM 在基座模型上直接加载 LoRA 适配器**
+
+在当前 vLLM 版本支持 Qwen2.5-VL LoRA 时，可以保留基座模型，并额外注册适配器：
+
+```bash
+vllm serve /root/autodl-tmp/Qwen2.5-VL-7B-Instruct \
+    --served-model-name Qwen2.5-VL-7B-Instruct \
+    --enable-lora \
+    --lora-modules qwen25vl-sft=/root/autodl-tmp/qwen25vl_sft \
+    --max-lora-rank 16 \
+    --trust-remote-code \
+    --host 0.0.0.0 \
+    --port 8000 \
+    --dtype bfloat16 \
+    --gpu-memory-utilization 0.90 \
+    --max-model-len 8192 \
+    --max-num-seqs 2
+```
+
+**让 Agent 使用微调模型**
+
+按上面的命令启动时，两种方式请求微调模型使用的模型名都是 `qwen25vl-sft`。启动 Agent 前，将 [app/config.py](app/config.py) 中的 `model_name` 从 `"Qwen2.5-VL-7B-Instruct"` 改为 `"qwen25vl-sft"`（`base_url` 保持 `http://127.0.0.1:8000/v1` 不变）：
+
+```python
+model_name = "qwen25vl-sft"
+base_url = "http://127.0.0.1:8000/v1"
+```
+
+方式一中，如果希望继续使用 `Qwen2.5-VL-7B-Instruct` 这个模型名，可以把启动命令里的 `--served-model-name` 改为 `Qwen2.5-VL-7B-Instruct`，此时 `app/config.py` 不需要修改，请求到的仍是合并了适配器的微调模型。方式二不能沿用基座模型名，否则请求到的是未加载适配器的基座模型；使用适配器时必须使用 `qwen25vl-sft`。
+
+切换后可在仓库根目录执行以下命令检查服务是否以新模型名正常响应：
+
+```bash
+VLLM_MODEL_NAME=qwen25vl-sft python app/tests/check_vllm_service.py
+```
+
+另外，微调数据在 `data/common.py` 中会先用 `smart_resize` 缩放图片并同步换算坐标。为了让推理时的图像尺度与训练一致，建议将 [app/config.py](app/config.py) 的 `resampling_algorithm` 从默认的 `"None"` 改为已支持的缩放算法（如 `"bicubic"`），`min_pixels` 和 `max_pixels` 保持默认即可与 `data/common.py` 保持一致。
 
 ## 九、评测与结果
 
@@ -433,7 +512,7 @@ python skill_registry.py --match "结束 WPS Office 进程" --window "任务管�
 
 ### 9.2 基线评测
 
-[第七周周报.md](documents/第七周周报.md) 记录了基于当前系统完成的 20 个任务基线测试，并把失败现象归纳为六类：
+[第07周-周报.md](documents/第07周-周报.md) 记录了基于当前系统完成的 20 个任务基线测试，并把失败现象归纳为六类：
 
 - 误判成功；
 - 误判失败；
@@ -442,7 +521,7 @@ python skill_registry.py --match "结束 WPS Office 进程" --window "任务管�
 - 步数耗尽；
 - 定位偏差。
 
-微调实验和模型对比记录见 [第五周周报.md](documents/第五周周报.md) 与 [第六周周报.md](documents/第六周周报.md)。README 不重复抄录未经确认的成功率数字，具体运行日志、失败案例和评测口径以 `documents/` 中的报告为准。
+微调实验和模型对比记录见 [第05周-周报.md](documents/第05周-周报.md) 与 [第06周-周报.md](documents/第06周-周报.md)。README 不重复抄录未经确认的成功率数字，具体运行日志、失败案例和评测口径以 `documents/` 中的报告为准。
 
 ### 9.3 已知限制
 
@@ -457,14 +536,13 @@ python skill_registry.py --match "结束 WPS Office 进程" --window "任务管�
 
 ### 10.1 文档
 
-- 技术调研：[GUI-Agent 调研报告.md](<documents/GUI-Agent 调研报告.md>)、[ScreenAgent 与 UI-TARS 技术对比报告.md](<documents/ScreenAgent 与 UI-TARS 技术对比报告.md>)
-- 数据处理：[数据集预处理报告.md](<documents/数据集预处理报告.md>)
-- 技能库：[Skill技能库模块设计方案.md](<documents/Skill技能库模块设计方案.md>)、[skills/README.md](skills/README.md)
-- 动作模块：[ActionDispatcher 模块整体架构与动作清单.md](<documents/ActionDispatcher 模块整体架构与动作清单.md>)、[ActionDispatcher 模块测试报告.md](<documents/ActionDispatcher 模块测试报告.md>)
-- 评测任务：[20个任务.md](documents/20个任务.md)，测试记录：[第六周测试log.md](documents/第六周测试log.md)
-- 周报：[第一周周报.md](documents/第一周周报.md)、[第二周周报.md](documents/第二周周报.md)、[第三周周报.md](documents/第三周周报.md)、[第四周周报.md](documents/第四周周报.md)、[第五周周报.md](documents/第五周周报.md)、[第六周周报.md](documents/第六周周报.md)、[第七周周报.md](documents/第七周周报.md)
-- 环境配置：[开发环境配置文档.md](开发环境配置文档.md)
-- 部署速查：[app/README.md](app/README.md)
+- 技术调研：[GUI-Agent-调研报告.md](documents/GUI-Agent-调研报告.md)、[ScreenAgent与UI-TARS-技术对比报告.md](documents/ScreenAgent与UI-TARS-技术对比报告.md)
+- 数据处理：[数据集-预处理报告.md](documents/数据集-预处理报告.md)
+- 技能库：[Skill技能库-设计方案.md](documents/Skill技能库-设计方案.md)、[skills/README.md](skills/README.md)
+- 动作模块：[ActionDispatcher-模块架构与动作清单.md](documents/ActionDispatcher-模块架构与动作清单.md)、[ActionDispatcher-测试报告.md](documents/ActionDispatcher-测试报告.md)
+- 元素提取：[ScreenElementExtractor-模块说明.md](documents/ScreenElementExtractor-模块说明.md)、[ScreenElementExtractor-测试报告.md](documents/ScreenElementExtractor-测试报告.md)
+- 评测任务：[20个任务.md](documents/20个任务.md)，测试记录：[第06周-测试日志.md](documents/第06周-测试日志.md)
+- 周报：[第01周-周报.md](documents/第01周-周报.md)、[第02周-周报.md](documents/第02周-周报.md)、[第03周-周报.md](documents/第03周-周报.md)、[第04周-周报.md](documents/第04周-周报.md)、[第05周-周报.md](documents/第05周-周报.md)、[第06周-周报.md](documents/第06周-周报.md)、[第07周-周报.md](documents/第07周-周报.md)
 - 微调说明：[data/README.md](data/README.md)
 
 说明：`documents/` 中的部分周报和模块报告记录了早期实现，可能仍使用旧模块名（例如早期的 ScreenElementExtractor），与当前代码版本存在差异；阅读时以当前代码和最新报告为准。
@@ -488,14 +566,27 @@ python skill_registry.py --match "结束 WPS Office 进程" --window "任务管�
 
 ## 十二、参考与致谢
 
-项目参考了以下论文和调研资料，完整文件在 [references/](references/) 中：
+### 12.1 论文与综述
 
-- [UI-TARS.pdf](references/UI-TARS.pdf)
-- [ScreenAgent  AVisionLanguage Model-driven Computer Control Agent.pdf](<references/ScreenAgent  AVisionLanguage Model-driven Computer Control Agent.pdf>)
-- [GUIAgents A Survey.pdf](<references/GUIAgents A Survey.pdf>)
-- [The Dawn of GUI Agent A Preliminary.pdf](<references/The Dawn of GUI Agent A Preliminary.pdf>)
-- [Efficient GUI Agents A Systems Survey of Observation,.pdf](<references/Efficient GUI Agents A Systems Survey of Observation,.pdf>)
-- [GUI-Agent：研究、应用与展望_NormalPdf.pdf](<references/GUI-Agent：研究、应用与展望_NormalPdf.pdf>)
+项目使用过的论文、综述如下，均保留可访问的 arXiv 或 DOI 入口。
+
+1. Yujia Qin 等. UI-TARS: Pioneering Automated GUI Interaction with Native Agents. arXiv:2501.12326, 2025. [链接](https://arxiv.org/abs/2501.12326)
+2. Runliang Niu 等. ScreenAgent: A Vision Language Model-driven Computer Control Agent. arXiv:2402.07945, 2024. [链接](https://arxiv.org/abs/2402.07945)
+3. Siyuan Hu 等. The Dawn of GUI Agent: A Preliminary Case Study with Claude 3.5 Computer Use. arXiv:2411.10323, 2024. [链接](https://arxiv.org/abs/2411.10323)
+4. Dang Nguyen 等. GUI Agents: A Survey. arXiv:2412.13501, 2024. [链接](https://arxiv.org/abs/2412.13501)
+5. 塔杰, 王亮, 刘进, 黄勃, 王一鹤. GUI-Agent：研究、应用与展望. 软件导刊, 2025, 24(8): 1-10. [DOI](https://doi.org/10.11907/rjdk.251140)
+6. Bizhe Bai 等. Efficient GUI Agents: A Systems Survey of Observation, Memory, Action, and Runtime Optimization. arXiv:2609.02309, 2026. [链接](https://arxiv.org/abs/2609.02309)
+7. Junan Hu 等. GUI Agents with Reinforcement Learning: Toward Digital Inhabitants. arXiv:2604.27955, 2026. [链接](https://arxiv.org/abs/2604.27955)
+8. Shengcheng Yu 等. Software Engineering for and with GUI Agent. arXiv:2608.09278, 2026. [链接](https://arxiv.org/abs/2608.09278)
+9. Yu Wu, Yi Yang. A Platform-Aware Survey of Execution, Verification, and Risk of Graphical User Interface Agents. Information Technology & Electronic Engineering, 2026, 27(7): 260103. [DOI](https://doi.org/10.1631/ENG.ITEE.2026.0103)
+
+### 12.2 开源项目和工具
+
+项目调研记录中的开源项目：
+
+- pageeyes agent
+- astron-rpa
+- NexusDesk
 
 感谢以下开源项目和工具：
 
