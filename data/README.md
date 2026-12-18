@@ -26,7 +26,7 @@
 1. **准备**：安装依赖，下载基座模型和三个原始数据集，并按 `config.py` 的配置放置。
 2. **清洗**：运行 `clean_*.py` 或 `clean_and_train.sh`，生成统一格式的 `part_*` 数据集。
 3. **查看**：用 `view_sample_*.py` 抽查清洗后的样本。
-4. **训练与报告**：运行 `train.py` 训练，再用 `read_trainer_state.py` 导出 loss 曲线和摘要。训练产物是 LoRA 适配器，推理时从基座模型切换到微调模型的方式见根目录 [README.md](../README.md) 第八章 8.1。
+4. **训练与报告**：运行 `train.py` 训练，再用 `read_trainer_state.py` 导出 loss 曲线和摘要。训练产物是 LoRA 适配器，推理时从基座模型切换到微调模型的方式见根目录 [README.md](../README.md) 第八章 8.2。
 
 ## 一、准备数据集与模型
 
@@ -62,13 +62,10 @@ AutoDL 数据盘布局：
 
 ### 1.2 安装依赖
 
-清洗和训练除根目录的 [requirements.txt](../requirements.txt) 外，还需要
-`peft`、`trl`、`accelerate`、`bitsandbytes`、`qwen-vl-utils`、`matplotlib`：
+数据清洗和训练复用根目录 `gui_agent` 环境，依赖清单为 [gui-agent-requirements.txt](../gui-agent-requirements.txt)，创建方式见根目录 [README.md](../README.md) 的 5.2 节。清单已包含 `peft`、`trl`、`accelerate`、`bitsandbytes`、`qwen-vl-utils`、`matplotlib` 等依赖，无需单独安装；后续命令均在该环境中执行：
 
 ```bash
-# 在仓库根目录执行
-pip install -r requirements.txt
-pip install peft trl accelerate bitsandbytes qwen-vl-utils matplotlib
+conda activate gui_agent
 ```
 
 ### 1.3 下载原始数据与模型权重
@@ -182,7 +179,7 @@ completion 对齐 [app/schema.py](../app/schema.py) 的 `PlannerOutputSchema`：
 图片按 Qwen 的 `smart_resize` 规则缩放，动作坐标会同步换算到缩放后的图片坐标系。
 推理端使用微调模型时，也应让 [app/config.py](../app/config.py) 的 `resampling_algorithm`
 走同一套 `smart_resize` 链路（如设为 `bicubic`），具体见根目录 [README.md](../README.md)
-第八章 8.1。
+第八章 8.2。
 
 ### 2.4 查看清洗后的样本
 
@@ -218,7 +215,7 @@ python read_trainer_state.py --out_dir /path/to/report --smooth 20
 其中核心文件是 LoRA 适配器 `adapter_model.safetensors` 和 `adapter_config.json`，不是可
 直接用 `vllm serve` 加载的完整基座权重。训练完成后，将推理模型从基座模型替换为微调模型的
 具体命令（先合并适配器再用 vLLM 启动，或由 vLLM 以 LoRA 方式加载，以及修改
-`app/config.py` 中 `model_name` 的步骤）见根目录 [README.md](../README.md) 第八章 8.1。
+`app/config.py` 中 `model_name` 的步骤）见根目录 [README.md](../README.md) 第八章 8.2。
 
 ## 四、已知限制
 

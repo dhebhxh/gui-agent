@@ -54,8 +54,8 @@ flowchart LR
     Agent -->|"HTTP :8001（经 SSH -R 反向隧道）"| Server
 ```
 
-- 目标机运行 [target_server.py](app/target_server.py)，向 Agent 提供截图、前台窗口信息和动作执行接口。
-- 推理机运行 Agent 和 vLLM，Agent 通过 `config.local_server_url` 访问目标机服务。
+- 目标机在 `gui_agent` 环境中运行 [target_server.py](app/target_server.py)，向 Agent 提供截图、前台窗口信息和动作执行接口。
+- 推理机上 Agent 运行在 `gui_agent` 环境，vLLM 服务运行在 `vllm` 环境；Agent 通过 `config.local_server_url` 访问目标机服务。
 - 两台机器部署时，从目标机发起 SSH 反向隧道，把目标机的 8001 端口映射到推理机的本地 8001 端口；同一台机器运行时不需要隧道。
 
 ### 3.2 Agent 工作流
@@ -122,14 +122,15 @@ gui-agent/
 │   ├── cleanup.py                # 旧日志和截图清理
 │   ├── cli.py                    # 命令行入口
 │   ├── main.py                   # 示例任务入口
+│   ├── logs/                     # 20 个任务的评测日志
 │   ├── models/                   # 模型权重目录（不入库，首次运行自动下载）
 │   └── tests/                    # pytest 测试、环境检查和服务/实验脚本
 ├── skills/                       # 可热更新的 SKILL.md 技能库
 ├── data/                         # 数据清洗、样本查看和微调代码
-├── documents/                    # 调研报告、模块报告、测试报告和周报
+├── documents/                    # 调研报告、模块报告、测试报告、周报、评测脚本与可视化图片
 ├── video/                        # 演示视频
-├── requirements.txt
-├── 开发环境配置文档.md
+├── gui-agent-requirements.txt     # gui_agent 环境依赖清单（Agent、目标机服务、数据与测试）
+├── inference-requirements.txt     # vllm 环境依赖清单（推理引擎）
 └── README.md
 ```
 
@@ -148,30 +149,44 @@ gui-agent/
 - **模型**：准备 Qwen2.5-VL-7B-Instruct 权重；ScreenParser 权重在首次检测元素时自动从 Hugging Face 下载到 `app/models/screenparser/best.pt`。
 - 目标机和推理机可以是两台机器，也可以运行在同一台机器上。
 
+项目使用两个相互独立的 conda 环境；除 vLLM 服务本身外，其余工作都在 `gui_agent` 环境中完成：
+
+| 环境 | 依赖清单 | 用途 |
+|---|---|---|
+| `gui_agent` | [gui-agent-requirements.txt](gui-agent-requirements.txt) | Agent 全部节点、目标机服务 `target_server.py`、技能库脚本、数据清洗与微调、pytest 与环境检查 |
+| `vllm` | [inference-requirements.txt](inference-requirements.txt) | 只用于运行 vLLM 推理服务（Qwen2.5-VL-7B-Instruct 的 OpenAI 兼容接口） |
+
+- 两个环境均基于 Python 3.10，清单为 Linux-64 平台导出：`gui_agent` 使用 PyTorch 2.2.1+cu121，`vllm` 使用 vLLM 0.8.5.post1、PyTorch 2.6.0。
+- Agent 通过 HTTP 调用 vLLM，`gui_agent` 环境不需要安装 `vllm`；`vllm` 环境也不包含 LangGraph、PyAutoGUI、mss 等 Agent 与目标机依赖，不能用来运行 Agent 或目标机服务。
+
 ### 5.2 安装依赖
 
-在 Python 3.10 的 conda 环境中执行：
+两个依赖清单都是 `conda list --export` 导出格式，既包含 conda 包，也包含大量通过 pip 安装的包（build 为 `pypi_0`）。`conda create --file` 无法直接解析 `pypi_0` 条目，因此先创建 Python 3.10 的 conda 环境，再把清单中的 PyPI 条目转换为 pip requirements 后安装。以下命令在仓库根目录执行：
+
+创建 `gui_agent` 环境（Agent、目标机服务、数据清洗与训练、测试）：
 
 ```bash
 conda create -n gui_agent python=3.10 -y
 conda activate gui_agent
+awk -F= '/=pypi_0$/ {print $1"=="$2}' gui-agent-requirements.txt > /tmp/gui_agent_pip.txt
+pip install -r /tmp/gui_agent_pip.txt --extra-index-url https://download.pytorch.org/whl/cu121
 ```
 
-安装 PyTorch：
+创建 `vllm` 环境（只在推理机上需要）：
 
 ```bash
-pip install torch==2.2.1 torchvision==0.17.1 torchaudio==2.2.1 --index-url https://download.pytorch.org/whl/cu121
-```
-
-安装其余依赖：
-
-```bash
-pip install -r requirements.txt
+conda create -n vllm python=3.10 -y
+conda activate vllm
+awk -F= '/=pypi_0$/ {print $1"=="$2}' inference-requirements.txt > /tmp/vllm_pip.txt
+pip install -r /tmp/vllm_pip.txt
 ```
 
 说明：
 
-- 清洗、查看和训练所需的 `peft`、`trl`、`accelerate`、`bitsandbytes`、`qwen-vl-utils`、`matplotlib` 等依赖及操作见 [data/README.md](data/README.md) 的“安装依赖”一节。
+- `gui_agent` 清单中的 PyTorch 版本带 `+cu121` 后缀，安装时必须保留 `--extra-index-url https://download.pytorch.org/whl/cu121`，否则 pip 找不到对应 wheel。
+- 清单中不带 `pypi_0` 的条目是 conda 基础包（Python、系统库等），由 `conda create` 提供；Windows 上可用 Git Bash 执行上述命令。
+- `gui_agent` 清单已包含清洗、查看和训练所需的 `peft`、`trl`、`accelerate`、`bitsandbytes`、`qwen-vl-utils`、`matplotlib` 等依赖，无需再单独安装；操作见 [data/README.md](data/README.md) 的“安装依赖”一节。
+- 后续命令请先 `conda activate` 对应环境：Agent、目标机服务和测试使用 `gui_agent`，只有 `vllm serve` 使用 `vllm`。
 
 ### 5.3 配置模型与服务地址
 
@@ -190,9 +205,10 @@ max_steps = 10
 
 ### 5.4 启动目标机服务
 
-在目标机的仓库根目录执行：
+在目标机的仓库根目录激活 `gui_agent` 环境后执行：
 
 ```bash
+conda activate gui_agent
 cd app
 uvicorn target_server:app --host 0.0.0.0 --port 8001
 ```
@@ -214,9 +230,10 @@ ssh -CNg -R 8001:127.0.0.1:8001 -p <SSH端口> <用户名>@<推理机地址>
 
 ### 5.5 启动 vLLM 服务
 
-在推理机上启动 Qwen2.5-VL-7B-Instruct：
+在推理机上激活 `vllm` 环境后启动 Qwen2.5-VL-7B-Instruct：
 
 ```bash
+conda activate vllm
 vllm serve /path/to/Qwen2.5-VL-7B-Instruct \
     --served-model-name Qwen2.5-VL-7B-Instruct \
     --trust-remote-code \
@@ -230,13 +247,14 @@ vllm serve /path/to/Qwen2.5-VL-7B-Instruct \
 
 请将 `/path/to/Qwen2.5-VL-7B-Instruct` 替换为实际模型路径，并确保 `--served-model-name` 与 `app/config.py` 中的 `model_name` 一致。
 
-如需将推理模型从基座模型替换为微调后的模型，见第八章 8.1 节；数据准备、清洗和训练流程见 [data/README.md](data/README.md)。
+如需将推理模型从基座模型替换为微调后的模型，见第八章 8.2 节；数据准备、清洗和训练流程见 [data/README.md](data/README.md)。
 
 ### 5.6 启动 Agent
 
-在推理机的 `app` 目录执行：
+在推理机的仓库根目录激活 `gui_agent` 环境后执行：
 
 ```bash
+conda activate gui_agent
 cd app
 python cli.py "打开浏览器并搜索 python 教程"
 ```
@@ -247,9 +265,10 @@ python cli.py "打开浏览器并搜索 python 教程"
 
 ### 5.7 环境检查与测试
 
-在仓库根目录安装好依赖后，可运行：
+本节命令均在 `gui_agent` 环境中执行。在仓库根目录激活环境后可运行：
 
 ```bash
+conda activate gui_agent
 pytest app/tests
 ```
 
@@ -418,7 +437,41 @@ python skill_registry.py --match "结束 WPS Office 进程" --window "任务管�
 
 数据入口包括 [clean_mind2web.py](data/clean_mind2web.py)、[clean_screenagent.py](data/clean_screenagent.py)、[clean_webarena.py](data/clean_webarena.py) 和 [common.py](data/common.py)，数据集路径集中在 [data/config.py](data/config.py)，新版提示词直接复用 [app/prompts.py](app/prompts.py)。训练入口为 [train.py](data/train.py)。
 
-### 8.1 使用微调后的推理模型
+### 8.1 训练配置与结果
+
+项目使用 QLoRA 对 Qwen2.5-VL-7B-Instruct 做多数据集 SFT。训练入口 [train.py](data/train.py) 会合并三个数据集清洗后生成的 `part_*` 分片，数据路径和输出目录集中在 [data/config.py](data/config.py)。本次训练的核心配置如下：
+
+| 项目 | 配置 |
+|---|---|
+| 基座模型 | Qwen2.5-VL-7B-Instruct |
+| 量化方式 | 4-bit NF4、double quant，计算精度 bfloat16 |
+| LoRA | `r=16`、`lora_alpha=32`、`lora_dropout=0.05` |
+| 目标模块 | 注意力 `q/k/v/o_proj` 与 MLP `gate/up/down_proj`，共 7 类线性层 |
+| 训练轮次 | 2 epochs |
+| batch | `per_device_train_batch_size=1`，`gradient_accumulation_steps=16`（等效 16） |
+| 学习率 | `2e-4` |
+| 损失与打包 | `completion_only_loss=True`、`packing=False`、`max_length=None` |
+| 精度与显存 | `bf16=True`、`gradient_checkpointing=True` |
+| 日志与保存 | `logging_steps=10`、`save_steps=500`、`save_total_limit=3` |
+| 训练环境 | RTX 4090 32GB、16 vCPU、62GB 内存；数据清洗约 2 小时，训练约 12 小时 |
+
+第一次微调时曾出现明显的坐标定位漂移：Mind2Web 的长截图经过 Qwen 的 `smart_resize` 缩放，但对应的动作坐标没有同步缩放，导致图像尺寸与标签坐标系不一致。第二次清洗时同步缩放了动作坐标，并让推理阶段复用同一套缩放策略，坐标定位能力随之恢复。这个问题也说明，微调数据的图像预处理和动作标签必须在同一坐标系下闭环检查。
+
+本次训练共完成 **876 步、2 个 epoch**，每 10 步记录一次 loss，共 87 条记录，并保存了 `checkpoint-500` 和 `checkpoint-876`。训练 loss 从第 10 步的 **7.306** 下降到第 870 步的 **0.827**，最低记录为第 680 步的 **0.788**，后期在 0.8 附近小幅波动，整体进入收敛平台。
+
+![Qwen2.5-VL QLoRA 训练 loss 曲线](documents/images/第05周-训练损失曲线.png)
+
+*图 8-1：训练 loss 曲线。左侧为完整训练过程，右侧为 step ≥ 300 的收敛阶段；仅记录训练损失，未配置验证集。*
+
+训练产物保存在 `TRAIN_OUTPUT_DIR` 中，核心是 LoRA 适配器 `adapter_model.safetensors` 与配置文件 `adapter_config.json`，后者记录了 rank、alpha、target_modules 等加载所需参数，两者必须配套使用。
+
+![LoRA 微调产物](documents/images/第05周-LoRA微调产物.png)
+
+*图 8-2：第 5 周 LoRA 微调产物目录，包含两个 checkpoint、适配器权重、训练参数和 processor/tokenizer 配置。*
+
+需要说明的是，当前训练日志没有验证集指标，也没有覆盖三个数据集的完整下游评测。因此，图 8-1 只能说明训练损失收敛和训练过程完整，不能单独证明模型在 20 个 GUI 任务上的泛化效果；微调模型的任务级表现仍需通过第九章的评测口径进一步复测。
+
+### 8.2 使用微调后的推理模型
 
 `train.py` 的最终产物保存在 [data/config.py](data/config.py) 的 `TRAIN_OUTPUT_DIR`（默认 `/root/autodl-tmp/qwen25vl_sft`），内容是 LoRA 适配器（核心文件为 `adapter_model.safetensors` 和 `adapter_config.json`），不能直接作为 `vllm serve` 的模型目录。使用微调模型有两种方式。
 
@@ -500,37 +553,104 @@ VLLM_MODEL_NAME=qwen25vl-sft python app/tests/check_vllm_service.py
 
 ## 九、评测与结果
 
-### 9.1 评测任务
+### 9.1 评测设置与口径
 
-仓库设计了 20 个 GUI 任务，定义见 [20个任务.md](documents/20个任务.md)：
+本章结果来自仓库内 [app/logs](app/logs) 的 20 份任务日志，每份日志对应一次独立运行。任务只向 Agent 提供自然语言目标，不提供操作步骤；执行结束后，根据最终屏幕状态和完成条件人工核验任务是否成功。具体设置如下：
 
-- 桌面类任务：6 个；
-- Office 类任务：4 个；
-- 网页类任务：10 个。
+| 项目 | 配置 |
+|---|---|
+| 评测时间 | 2026-12-12 至 2026-12-14 |
+| 操作系统 | Windows 11，1920×1080 |
+| 推理模型 | Qwen2.5-VL-7B-Instruct（基座模型，未加载 LoRA） |
+| 推理服务 | vLLM，OpenAI 兼容接口 |
+| Agent 框架 | LangGraph，`Perception → Verifier → SkillRouter → Planner → Executor` |
+| 关键参数 | `max_steps=10`，每次动作执行后等待 2 秒 |
+| 运行方式 | AutoDL 运行 Agent，本地 Windows 截图和执行动作，通过 SSH 隧道通信 |
+| 成功判据 | 任务终态达到自然语言目标；由 Verifier 屏幕描述、Planner 最后动作和日志结束状态人工复核 |
+| 任务分类 | 桌面/系统 4 个、Office 3 个、浏览器/网页 13 个 |
 
-任务只向 Agent 提供自然语言目标，不提供操作步骤；每个任务都有可观察的终态完成条件。测试覆盖快捷键、单击、双击、右键、拖拽、文本输入、滚动、下拉选择、弹窗确认、异步加载和长程任务等交互方式。
+20 个任务覆盖文件操作、系统设置、Excel、PowerPoint、网页表单、地图路线、数据查询、浏览器设置、翻译、下载、PDF 导出、收藏夹和聊天发送等场景。技能库默认开启，第 3 个任务的日志中可以看到 `windows-startup-apps` 技能被注入 Planner。
 
-### 9.2 基线评测
+需要特别说明：本次 20 任务日志中的模型字段全部是 `Qwen2.5-VL-7B-Instruct`，没有出现微调适配器。因此本章评测的是“当前 Agent 架构 + 基座模型”，不是第 6、7 周使用的 LoRA 微调模型；两者的关系见 9.5 节。
 
-[第07周-周报.md](documents/第07周-周报.md) 记录了基于当前系统完成的 20 个任务基线测试，并把失败现象归纳为六类：
+### 9.2 总体结果
 
-- 误判成功；
-- 误判失败；
-- 重复动作；
-- 提前结束；
-- 步数耗尽；
-- 定位偏差。
+20 个任务中 **19 个成功、1 个失败，任务成功率 95.0%**。失败任务为 P12“勾选网页全部复选框”，原因是只勾选了第一个复选框就提前结束。所有任务都在 10 步内以 `finish` 结束，没有出现第 7 周基线中的“步数耗尽”。
 
-微调实验和模型对比记录见 [第05周-周报.md](documents/第05周-周报.md) 与 [第06周-周报.md](documents/第06周-周报.md)。README 不重复抄录未经确认的成功率数字，具体运行日志、失败案例和评测口径以 `documents/` 中的报告为准。
+| 指标 | 结果 |
+|---|---:|
+| 成功任务 | 19 / 20（95.0%） |
+| 规划总步数（含 `finish`） | 95 步 |
+| 平均规划步数 | 4.75 步/任务 |
+| 实际执行动作数 | 75 个 |
+| 平均实际动作数 | 3.75 个/任务 |
+| 单任务步数范围 | 3–8 步 |
+| 总耗时 | 1323 秒（约 22 分钟） |
+| 平均耗时 / 中位耗时 | 66.2 秒 / 54.5 秒 |
+| 最长耗时任务 | P11 查询两地驾车路线，125 秒 |
+| 最短耗时任务 | P05 Excel 计算表格总和，26 秒 |
 
-### 9.3 已知限制
+![20 个 GUI 任务评测结果总览](documents/images/第09周-评测结果总览.png)
 
-- Verifier 对动画、加载中和局部小变化有时会判断不准，Planner 也可能重复执行已经失败的动作；
-- 长程任务容易出现步骤累积误差，当前主要依赖 Verifier 的每步反馈进行纠正；
-- 模型输出坐标的准确率受截图分辨率、界面布局和训练数据分布影响；
-- 技能库目前只有 7 条技能，覆盖的应用和操作仍然有限；
-- 已完成的基线测试和微调对比尚未形成最终的 20 任务重构后完整定量复测表；
-- 目前主要在 Windows 11 环境中验证过，多显示器、高 DPI 和跨平台场景还需要进一步测试。
+*图 9-1：总体成功率与分类成功率。桌面/系统 4/4、Office 3/3、浏览器/网页 12/13。*
+
+动作层面，75 个实际动作中左键单击 58 次、文本输入 8 次、滚动 5 次、右键单击 2 次、左键双击 1 次、快捷键 1 次；左键拖拽在本次任务集中没有使用。规划步数共 95 个，其中 20 个是每个任务最后的结束动作 `finish`。
+
+![各任务执行步数](documents/images/第09周-任务执行步数.png)
+
+*图 9-2：各任务规划步数（含最终 `finish`）。最长任务为 8 步，均未触及 `max_steps=10`。*
+
+![执行步数与任务耗时](documents/images/第09周-执行步数与耗时.png)
+
+*图 9-3：执行步数与耗时的关系。红色叉号是唯一失败任务 P12；长程任务 P08、P11、P18、P20 的耗时明显更高。*
+
+Verifier 共产生 95 条判断记录，其中每个任务第一步的 20 条为 `first_step`，不调用 VLM；其余 75 条是动作级校验，包含 `success` 69 条、`no_change` 3 条、`unexpected_change` 3 条。也就是说，**动作级成功率为 69/75 = 92.0%**，但这不等于任务成功率：P12 中单个复选框的勾选被判定为 `success`，任务却因为 Planner 提前输出 `finish` 而失败。
+
+![动作类型与 Verifier 结论分布](documents/images/第09周-动作与验证分布.png)
+
+*图 9-4：动作类型分布与 Verifier 结论分布。`success` 是动作级结论，不能直接当作任务级成功率。*
+
+### 9.3 逐任务结果
+
+下表按本次评测的 20 份日志汇总。规划步数包含最后的 `finish`；耗时取日志中 `run start` 到 `Agent 运行结束` 的时间，包含截图、模型调用和动作等待。
+
+| # | 任务 | 类别 | 规划步数 | 耗时 | 结果 | 日志 |
+|---:|---|---|---:|---:|---|---|
+| 1 | 浏览器搜索 | 浏览器/网页 | 4 | 42 秒 | 成功 | [日志](app/logs/浏览器搜索.log) |
+| 2 | 删除 Unity 项目 | 桌面/系统 | 4 | 43 秒 | 成功 | [日志](app/logs/删除unity项目.log) |
+| 3 | 关闭 Calendar 开机自启动 | 桌面/系统 | 5 | 53 秒 | 成功 | [日志](app/logs/关闭开机自启动.log) |
+| 4 | 从回收站恢复文件 | 桌面/系统 | 3 | 28 秒 | 成功 | [日志](app/logs/恢复回收站文件.log) |
+| 5 | Excel 计算表格总和 | Office | 3 | 26 秒 | 成功 | [日志](app/logs/计算表格总和.log) |
+| 6 | PPT 统一背景 | Office | 4 | 56 秒 | 成功 | [日志](app/logs/设置幻灯片背景.log) |
+| 7 | Excel 设置货币格式 | Office | 6 | 84 秒 | 成功 | [日志](app/logs/设置单元格格式.log) |
+| 8 | 图片裁剪为身份证比例 | 桌面/系统 | 8 | 117 秒 | 成功 | [日志](app/logs/图片裁剪.log) |
+| 9 | 下载并打开网页文件 | 浏览器/网页 | 3 | 43 秒 | 成功 | [日志](app/logs/下载文件.log) |
+| 10 | 删除最近一小时浏览数据 | 浏览器/网页 | 6 | 91 秒 | 成功 | [日志](app/logs/删除浏览数据.log) |
+| 11 | 查询两地驾车路线 | 浏览器/网页 | 8 | 125 秒 | 成功 | [日志](app/logs/搜索两地间路程.log) |
+| 12 | 勾选网页全部复选框 | 浏览器/网页 | 3 | 43 秒 | **失败（提前结束）** | [日志](app/logs/勾选网页复选框.log) |
+| 13 | 选择网页下拉菜单 | 浏览器/网页 | 3 | 43 秒 | 成功 | [日志](app/logs/选择网页下拉菜单选项.log) |
+| 14 | 将网页加入收藏夹 | 浏览器/网页 | 3 | 43 秒 | 成功 | [日志](app/logs/将当前网页添加到收藏夹.log) |
+| 15 | 将网页保存为 PDF | 浏览器/网页 | 5 | 75 秒 | 成功 | [日志](app/logs/将当前网页保存为PDF版本.log) |
+| 16 | 翻译英文网页 | 浏览器/网页 | 5 | 75 秒 | 成功 | [日志](app/logs/翻译英文网页为中文.log) |
+| 17 | 聊天框输入并发送消息 | 浏览器/网页 | 4 | 60 秒 | 成功 | [日志](app/logs/在聊天框中输入你好并发送.log) |
+| 18 | 填写披萨订购表单 | 浏览器/网页 | 7 | 110 秒 | 成功 | [日志](app/logs/填写网页表单.log) |
+| 19 | 购物网站加入购物车 | 浏览器/网页 | 3 | 43 秒 | 成功 | [日志](app/logs/购物网站.log) |
+| 20 | 查询城市年度统计数据 | 浏览器/网页 | 8 | 123 秒 | 成功 | [日志](app/logs/查询城市年度统计数据.log) |
+
+汇总表同时以 CSV 形式保存在 [task_results.csv](documents/eval/task_results.csv) 中，包含日志中的原始目标、实际动作数和失败备注，便于二次分析。
+
+### 9.4 与历史评测及微调结果的关系
+
+早期结果主要记录在 [第05周-周报.md](documents/第05周-周报.md)、[第06周-周报.md](documents/第06周-周报.md)、[第06周-测试日志.md](documents/第06周-测试日志.md) 和 [第07周-周报.md](documents/第07周-周报.md) 中。它们与本次评测的关系可以概括为：
+
+| 阶段 | 证据 | 结果或观察 |
+|---|---|---|
+| 早期单次 VLM 验证 + 规划 | 第 6 周 5.1、第 6 周测试日志 | 单击 Firefox 未打开后，模型仍重复单击，验证反馈没有有效转化为策略调整 |
+| 引入独立 Verifier | 第 6 周 5.2 | 单击被判定 `no_change` 后，Planner 改为双击，3 步完成打开浏览器；重复测试流程一致 |
+| 第一次 LoRA 微调 | 第 5 周 6.3、第 6 周 2.1 | 876 步训练完成，但坐标定位明显漂移 |
+| 第二次 LoRA 微调 | 第 6 周 2.2–2.3 | 修正 `smart_resize` 后的坐标同步，定位能力恢复；缺少完整的 20 任务定量复测 |
+| 第 7 周 20 任务基线 | 第 7 周 3.1–3.2 | 归纳出误判成功、误判失败、重复动作、提前结束、步数耗尽、定位偏差六类问题；未给出完整逐任务成功率表 |
+| 本次 20 任务日志 | 本章 9.2 | 基座模型 19/20 成功；1 例提前结束；无步数耗尽；平均 4.75 个规划步 |
 
 ## 十、文档与演示
 
@@ -541,25 +661,15 @@ VLLM_MODEL_NAME=qwen25vl-sft python app/tests/check_vllm_service.py
 - 技能库：[Skill技能库-设计方案.md](documents/Skill技能库-设计方案.md)、[skills/README.md](skills/README.md)
 - 动作模块：[ActionDispatcher-模块架构与动作清单.md](documents/ActionDispatcher-模块架构与动作清单.md)、[ActionDispatcher-测试报告.md](documents/ActionDispatcher-测试报告.md)
 - 元素提取：[ScreenElementExtractor-模块说明.md](documents/ScreenElementExtractor-模块说明.md)、[ScreenElementExtractor-测试报告.md](documents/ScreenElementExtractor-测试报告.md)
-- 评测任务：[20个任务.md](documents/20个任务.md)，测试记录：[第06周-测试日志.md](documents/第06周-测试日志.md)
+- 评测与可视化：20 个任务日志见 [app/logs](app/logs)，汇总数据见 [task_results.csv](documents/eval/task_results.csv)，评测脚本见 [evaluate.py](documents/eval/evaluate.py)；早期测试记录见 [第06周-测试日志.md](documents/第06周-测试日志.md)
 - 周报：[第01周-周报.md](documents/第01周-周报.md)、[第02周-周报.md](documents/第02周-周报.md)、[第03周-周报.md](documents/第03周-周报.md)、[第04周-周报.md](documents/第04周-周报.md)、[第05周-周报.md](documents/第05周-周报.md)、[第06周-周报.md](documents/第06周-周报.md)、[第07周-周报.md](documents/第07周-周报.md)
 - 微调说明：[data/README.md](data/README.md)
-
-说明：`documents/` 中的部分周报和模块报告记录了早期实现，可能仍使用旧模块名（例如早期的 ScreenElementExtractor），与当前代码版本存在差异；阅读时以当前代码和最新报告为准。
-
-### 10.2 演示视频
-
-- [打开浏览器.mp4](video/打开浏览器.mp4)
-- [打开指定文件.mp4](video/打开指定文件.mp4)
-- [在浏览器搜索指定文本.mp4](video/在浏览器搜索指定文本.mp4)
-- [在聊天框发送指定内容.mp4](video/在聊天框发送指定内容.mp4)
-- [关闭浏览器.mp4](video/关闭浏览器.mp4)
 
 ## 十一、后续优化方向
 
 - 提升 Verifier 对加载动画、局部变化和弹窗的辨认能力，让 Planner 更有效地利用验证结论；
 - 完善长程任务的失败检测、重试和恢复策略；
-- 补齐 20 个任务重构后的完整定量复测表，并形成可复现的评测脚本；
+- 在现有 20 任务评测基础上补充多次重复、微调模型对比和自动判分；
 - 扩充技能库，覆盖更多 Windows 设置、Office 操作和网页应用；
 - 适配多显示器、高 DPI 和更多模型；
 - 进一步拆分和打包模块，补充自动化测试、配置示例和部署脚本。
@@ -582,14 +692,9 @@ VLLM_MODEL_NAME=qwen25vl-sft python app/tests/check_vllm_service.py
 
 ### 12.2 开源项目和工具
 
-项目调研记录中的开源项目：
-
-- pageeyes agent
-- astron-rpa
-- NexusDesk
-
 感谢以下开源项目和工具：
 
+- pageeyes agent、astron-rpa、NexusDesk
 - Qwen2.5-VL、vLLM、LangGraph、LangChain；
 - ScreenParser（docling-project）、PyAutoGUI、mss、FastAPI；
 - Claude Computer Use 官方文档和公开技术资料。
