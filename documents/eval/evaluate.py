@@ -135,7 +135,7 @@ def parse_log(path: Path) -> dict:
 def build_rows() -> list[dict]:
     rows = []
     for number, stem, name, category in TASKS:
-        data = parse_log(LOG_DIR / f"{stem}.log")
+        data = parse_log(LOG_DIR / f"{stem}.log.txt")
         success = stem not in FAILED
         rows.append(
             {
