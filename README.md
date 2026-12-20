@@ -656,6 +656,7 @@ Verifier 共产生 95 条判断记录，其中每个任务第一步的 20 条为
 
 ### 10.1 文档
 
+- 项目结项：[GUI-Agent-项目结项报告.md](documents/GUI-Agent-项目结项报告.md)
 - 技术调研：[GUI-Agent-调研报告.md](documents/GUI-Agent-调研报告.md)、[ScreenAgent与UI-TARS-技术对比报告.md](documents/ScreenAgent与UI-TARS-技术对比报告.md)
 - 数据处理：[数据集-预处理报告.md](documents/数据集-预处理报告.md)
 - 技能库：[Skill技能库-设计方案.md](documents/Skill技能库-设计方案.md)、[skills/README.md](skills/README.md)
